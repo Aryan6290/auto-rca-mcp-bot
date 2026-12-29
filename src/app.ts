@@ -7,7 +7,6 @@ import {
   IsolatedGitHubMemoryWriter,
 } from './adapters/external.js';
 import { LinearTicketTracker } from './adapters/linear.js';
-import { HttpSubscriptionsClient, MockSubscriptionsClient } from './adapters/subscriptions.js';
 import {
   DryRunGitHubMemoryWriter,
   MockAdminApiClient,
@@ -16,6 +15,7 @@ import {
   MockTicketTracker,
   MockWarehouseClient,
 } from './adapters/mock.js';
+import { HttpSubscriptionsClient, MockSubscriptionsClient } from './adapters/subscriptions.js';
 import { TicketInvestigator } from './agent/investigator.js';
 import { AnthropicLlmRunner } from './agent/llm.js';
 import { AutoRcaPipeline } from './agent/pipeline.js';
@@ -28,20 +28,63 @@ import { AuditLogger, SlidingWindowRateLimiter, UserAuthStore } from './security
 import { RcaStateStore } from './state/rcaStore.js';
 import { ToolRegistry } from './tools/registry.js';
 
+/**
+ * Hexagonal Composition Root: chooses live vs. offline/demo adapters based on
+ * configuration while keeping domain and agent layers strictly decoupled.
+ */
+function createAdapters(config: AppConfig) {
+  const useLive = !config.demoMode;
+  return {
+    codeRepo: new LocalCodeRepoAdapter(config.reposDir),
+    tickets:
+      useLive && config.linearApiKey
+        ? new LinearTicketTracker(config.linearApiKey, config.linearTeamKey)
+        : new MockTicketTracker(),
+    logs:
+      useLive && config.logsApiUrl
+        ? new HttpLogProvider(config.logsApiUrl, config.logsApiKey)
+        : new MockLogProvider(),
+    adminApi:
+      useLive && config.adminApiUrl
+        ? new HttpAdminApiClient(config.adminApiUrl, config.adminApiToken)
+        : new MockAdminApiClient(),
+    storefront:
+      useLive && config.storefrontGraphqlUrl
+        ? new HttpStorefrontGraphqlClient(config.storefrontGraphqlUrl, config.storefrontGraphqlToken)
+        : new MockStorefrontGraphqlClient(),
+    warehouse:
+      useLive && config.warehouseSqlUrl
+        ? new HttpWarehouseClient(config.warehouseSqlUrl, config.warehouseSqlToken)
+        : new MockWarehouseClient(),
+    subscriptions:
+      useLive && config.subscriptionsApiUrl
+        ? new HttpSubscriptionsClient(config.subscriptionsApiUrl, config.subscriptionsApiToken)
+        : new MockSubscriptionsClient(),
+    githubWriter:
+      useLive && config.githubWriterToken
+        ? new IsolatedGitHubMemoryWriter(
+            config.githubWriterToken,
+            config.githubMemoryRepo,
+            config.githubMemoryBaseBranch,
+          )
+        : new DryRunGitHubMemoryWriter(),
+    neo4j: config.neo4jUri
+      ? new Neo4jGraphBackend(
+          new Neo4jDriverRunner(
+            config.neo4jUri,
+            config.neo4jUser,
+            config.neo4jPassword,
+            config.neo4jDatabase,
+          ),
+        )
+      : undefined,
+  };
+}
+
 export function buildApp(configOverride?: AppConfig) {
   const config = configOverride ?? loadConfig();
-  const neo4j = config.neo4jUri
-    ? new Neo4jGraphBackend(
-        new Neo4jDriverRunner(
-          config.neo4jUri,
-          config.neo4jUser,
-          config.neo4jPassword,
-          config.neo4jDatabase,
-        ),
-      )
-    : undefined;
-  const memory = new MemoryStore(config.knowledgeDir, neo4j);
-  const codeRepo = new LocalCodeRepoAdapter(config.reposDir);
+  const adapters = createAdapters(config);
+  const memory = new MemoryStore(config.knowledgeDir, adapters.neo4j);
   const rcaStore = new RcaStateStore(config.dataDir);
   const audit = new AuditLogger(config.dataDir);
   const authStore = new UserAuthStore(
@@ -52,54 +95,15 @@ export function buildApp(configOverride?: AppConfig) {
   );
   const rateLimiter = new SlidingWindowRateLimiter(config.rateLimitPerMin, 60_000);
 
-  const tickets =
-    !config.demoMode && config.linearApiKey
-      ? new LinearTicketTracker(config.linearApiKey, config.linearTeamKey)
-      : new MockTicketTracker();
-
-  const logs =
-    !config.demoMode && config.logsApiUrl
-      ? new HttpLogProvider(config.logsApiUrl, config.logsApiKey)
-      : new MockLogProvider();
-
-  const adminApi =
-    !config.demoMode && config.adminApiUrl
-      ? new HttpAdminApiClient(config.adminApiUrl, config.adminApiToken)
-      : new MockAdminApiClient();
-
-  const storefront =
-    !config.demoMode && config.storefrontGraphqlUrl
-      ? new HttpStorefrontGraphqlClient(config.storefrontGraphqlUrl, config.storefrontGraphqlToken)
-      : new MockStorefrontGraphqlClient();
-
-  const warehouse =
-    !config.demoMode && config.warehouseSqlUrl
-      ? new HttpWarehouseClient(config.warehouseSqlUrl, config.warehouseSqlToken)
-      : new MockWarehouseClient();
-
-  const subscriptions =
-    !config.demoMode && config.subscriptionsApiUrl
-      ? new HttpSubscriptionsClient(config.subscriptionsApiUrl, config.subscriptionsApiToken)
-      : new MockSubscriptionsClient();
-
-  const githubWriter =
-    !config.demoMode && config.githubWriterToken
-      ? new IsolatedGitHubMemoryWriter(
-          config.githubWriterToken,
-          config.githubMemoryRepo,
-          config.githubMemoryBaseBranch,
-        )
-      : new DryRunGitHubMemoryWriter();
-
   const tools = new ToolRegistry({
     memory,
-    codeRepo,
-    tickets,
-    logs,
-    adminApi,
-    storefront,
-    warehouse,
-    subscriptions,
+    codeRepo: adapters.codeRepo,
+    tickets: adapters.tickets,
+    logs: adapters.logs,
+    adminApi: adapters.adminApi,
+    storefront: adapters.storefront,
+    warehouse: adapters.warehouse,
+    subscriptions: adapters.subscriptions,
     rcaStore,
     audit,
   });
@@ -115,39 +119,39 @@ export function buildApp(configOverride?: AppConfig) {
         })
       : undefined;
 
-  const investigator = new TicketInvestigator(tools, llm);
-  const verifier = new IndependentVerifier(tools, llm);
   const pipeline = new AutoRcaPipeline({
     mode: config.mode,
-    tickets,
+    tickets: adapters.tickets,
     memory,
     rcaStore,
-    investigator,
-    verifier,
+    investigator: new TicketInvestigator(tools, llm),
+    verifier: new IndependentVerifier(tools, llm),
     dailySpendCapUsd: config.dailySpendCapUsd,
   });
 
   const nightly = new NightlyLearner({
     memory,
-    tickets,
+    tickets: adapters.tickets,
     rcaStore,
-    githubWriter,
+    githubWriter: adapters.githubWriter,
     llm,
-    writeLocalKnowledge: false, // Never silently mutate git-tracked knowledge/ unless explicitly requested
+    writeLocalKnowledge: false,
   });
 
   return {
     config,
     memory,
-    neo4j,
-    codeRepo,
+    neo4j: adapters.neo4j,
+    codeRepo: adapters.codeRepo,
     rcaStore,
     audit,
     authStore,
     rateLimiter,
-    tickets,
+    tickets: adapters.tickets,
     tools,
     pipeline,
     nightly,
   };
 }
+
+export type AppContainer = ReturnType<typeof buildApp>;

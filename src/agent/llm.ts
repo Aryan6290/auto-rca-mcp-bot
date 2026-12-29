@@ -1,5 +1,12 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { ToolRegistry } from '../tools/registry.js';
+import {
+  AgentLoopResult,
+  LlmJsonCompletionPort,
+  LlmToolLoopPort,
+  ToolExecutorPort,
+} from '../domain/ports.js';
+
+export type { AgentLoopResult };
 
 export class RateLimitError extends Error {
   constructor(message = 'LLM usage/rate limit reached') {
@@ -23,12 +30,6 @@ export function estimateCostUsd(inputTokens: number, outputTokens: number): numb
   return Number(
     ((inputTokens / 1_000_000) * INPUT_COST_PER_M + (outputTokens / 1_000_000) * OUTPUT_COST_PER_M).toFixed(5),
   );
-}
-
-export interface AgentLoopResult {
-  text: string;
-  costUsd: number;
-  turns: number;
 }
 
 export interface LlmRunnerOptions {
@@ -71,7 +72,7 @@ function zodToSimpleJsonSchema(zodObj: unknown): Record<string, unknown> {
   };
 }
 
-export class AnthropicLlmRunner {
+export class AnthropicLlmRunner implements LlmToolLoopPort, LlmJsonCompletionPort {
   private readonly client: Anthropic;
 
   constructor(private readonly opts: LlmRunnerOptions) {
@@ -81,7 +82,7 @@ export class AnthropicLlmRunner {
   async runToolLoop(params: {
     systemPrompt: string;
     userPrompt: string;
-    tools: ToolRegistry;
+    tools: ToolExecutorPort;
     allowedToolNames: string[];
     maxTurns?: number;
     actor?: string;

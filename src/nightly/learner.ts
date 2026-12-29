@@ -1,7 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { GitHubWriterClient, MemoryFileChange, TicketTracker } from '../adapters/types.js';
-import { AnthropicLlmRunner, extractJsonFromText } from '../agent/llm.js';
+import {
+  LlmJsonCompletionPort,
+  MemoryFileChange,
+  MemoryPullRequestPort,
+  TicketTrackerPort,
+} from '../domain/ports.js';
+import {
+  allocateNextRcId,
+  appendLessonWithCap,
+  createNewRootCauseDoc,
+  hasUsefulResolution,
+  recordTicketMatchOnDoc,
+} from '../domain/rootCauseEntity.js';
+import { extractJsonFromText } from '../agent/llm.js';
 import { NIGHTLY_GRADER_SYSTEM_PROMPT } from '../agent/playbook.js';
 import { extractFacts } from '../memory/extractor.js';
 import { regenerateIndex, serializeRootCause } from '../memory/parser.js';
@@ -26,16 +38,6 @@ export interface NightlyRunSummary {
 
 const CLEAR_MATCH_THRESHOLD = 0.025;
 
-function hasUsefulResolution(ticket: Ticket): boolean {
-  const combined = [
-    ...ticket.comments.filter((c) => c.author !== 'auto-rca').map((c) => c.body),
-    ...(ticket.linkedPrs ?? []),
-  ]
-    .join(' ')
-    .trim();
-  return combined.length >= 20;
-}
-
 function clusterTicketsBySharedFacts(tickets: Ticket[], memory: MemoryStore): Ticket[][] {
   const vocab = memory.getGraph().getFactVocabulary();
   const clusters: Array<{ keys: Set<string>; tickets: Ticket[] }> = [];
@@ -49,13 +51,7 @@ function clusterTicketsBySharedFacts(tickets: Ticket[], memory: MemoryStore): Ti
       ...facts.fixRefs.map((f) => `fix:${f.toLowerCase()}`),
     ]);
 
-    const match = clusters.find((cl) => {
-      for (const k of ticketKeys) {
-        if (cl.keys.has(k)) return true;
-      }
-      return false;
-    });
-
+    const match = clusters.find((cl) => [...ticketKeys].some((k) => cl.keys.has(k)));
     if (match) {
       match.tickets.push(ticket);
       for (const k of ticketKeys) match.keys.add(k);
@@ -67,21 +63,21 @@ function clusterTicketsBySharedFacts(tickets: Ticket[], memory: MemoryStore): Ti
   return clusters.map((c) => c.tickets);
 }
 
-function appendEvalEntry(evalsDir: string, month: string, linesToAppend: string[]): { filePath: string; content: string } {
+function appendEvalEntry(evalsDir: string, month: string, linesToAppend: string[]): string {
   const filePath = path.join(evalsDir, `${month}.md`);
   const header = `# Monthly RCA Eval Scorecard (${month})\n\n| Date | Ticket | RC ID | Grade | Summary |\n|---|---|---|---|---|\n`;
   const existing = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8').trimEnd() + '\n' : header;
-  return { filePath, content: existing + linesToAppend.join('\n') + '\n' };
+  return existing + linesToAppend.join('\n') + '\n';
 }
 
 export class NightlyLearner {
   constructor(
     private readonly options: {
       memory: MemoryStore;
-      tickets: TicketTracker;
+      tickets: TicketTrackerPort;
       rcaStore: RcaStateStore;
-      githubWriter: GitHubWriterClient;
-      llm?: AnthropicLlmRunner;
+      githubWriter: MemoryPullRequestPort;
+      llm?: LlmJsonCompletionPort;
       writeLocalKnowledge?: boolean;
     },
   ) {}
@@ -103,21 +99,16 @@ export class NightlyLearner {
       costUsd: 0,
     };
 
-    if (resolved.length === 0) {
-      return summary;
-    }
+    if (resolved.length === 0) return summary;
 
     const workingDocs = new Map<string, RootCauseDoc>();
-    for (const d of memory.getAllDocs()) {
-      workingDocs.set(d.card.id, structuredClone(d));
-    }
+    for (const d of memory.getAllDocs()) workingDocs.set(d.card.id, structuredClone(d));
 
     const changedRcIds = new Set<string>();
     const evalLines: string[] = [];
     const needsReview: Ticket[] = [];
     const vocab = memory.getGraph().getFactVocabulary();
 
-    // Pass A: Deterministic fact extraction & free fast-path for clear matches with nothing to grade
     for (const ticket of resolved) {
       if (!hasUsefulResolution(ticket)) {
         summary.skippedTickets.push(ticket.id);
@@ -134,7 +125,6 @@ export class NightlyLearner {
       const facts = extractFacts(combinedText, vocab);
       const priorRca = rcaStore.getRca(ticket.id);
       const similar = memory.findSimilar(combinedText, 1).matches[0];
-
       const isClearMatch =
         similar &&
         similar.score >= CLEAR_MATCH_THRESHOLD &&
@@ -143,166 +133,46 @@ export class NightlyLearner {
       if (isClearMatch && !priorRca) {
         const doc = workingDocs.get(similar.id);
         if (doc) {
-          if (!doc.card.tickets.includes(ticket.id)) {
-            doc.card.tickets.push(ticket.id);
-            doc.card.seen += 1;
-          }
-          doc.card.last_seen = dateStr;
-          for (const pr of ticket.linkedPrs ?? []) {
-            if (!doc.card.fix.includes(pr)) doc.card.fix.push(pr);
-          }
-          for (const ec of facts.errorCodes) {
-            if (!doc.card.error_codes.includes(ec)) doc.card.error_codes.push(ec);
-          }
+          recordTicketMatchOnDoc(doc, [ticket.id], dateStr, {
+            fixRefs: ticket.linkedPrs,
+            errorCodes: facts.errorCodes,
+          });
           changedRcIds.add(doc.card.id);
           summary.fastPathUpdates += 1;
           summary.updatedRootCauses.push(doc.card.id);
           continue;
         }
       }
-
       needsReview.push(ticket);
     }
 
-    // Pass B: Cluster remaining tickets so multiple tickets sharing a cause produce ONE root-cause entry
-    const clusters = clusterTicketsBySharedFacts(needsReview, memory);
-    for (const cluster of clusters) {
+    for (const cluster of clusterTicketsBySharedFacts(needsReview, memory)) {
       summary.llmReviews += 1;
-      const decision = llm
+      const outcome = llm
         ? await this.reviewClusterWithLlm(cluster, memory, rcaStore, llm)
         : this.reviewClusterDeterministic(cluster, memory, rcaStore);
 
-      summary.costUsd = Number((summary.costUsd + decision.costUsd).toFixed(5));
-      const d = decision.decision;
-
-      if (d.action === 'skip') {
-        summary.skippedTickets.push(...d.ticketIds);
-        continue;
-      }
-
-      if (d.action === 'update_existing' && d.targetRcId && workingDocs.has(d.targetRcId)) {
-        const doc = workingDocs.get(d.targetRcId)!;
-        for (const tid of d.ticketIds) {
-          if (!doc.card.tickets.includes(tid)) {
-            doc.card.tickets.push(tid);
-            doc.card.seen += 1;
-          }
-        }
-        doc.card.last_seen = dateStr;
-        if (d.lesson) {
-          doc.lessons.push(maskPii(d.lesson.trim()));
-          doc.lessons = doc.lessons.slice(-5); // FIFO cap of 5
-        }
-        changedRcIds.add(doc.card.id);
-        summary.updatedRootCauses.push(doc.card.id);
-
-        if (d.grade) {
-          for (const tid of d.ticketIds) {
-            if (rcaStore.getRca(tid)) {
-              summary.gradedTickets.push({ ticketId: tid, grade: d.grade, rcId: doc.card.id });
-              evalLines.push(
-                `| ${dateStr} | ${tid} | ${doc.card.id} | ${d.grade} | ${maskPii((d.gradeReason ?? d.lesson ?? 'Reviewed').replace(/\|/g, '/'))} |`,
-              );
-            }
-          }
-        }
-        continue;
-      }
-
-      if (d.action === 'create_new' && d.newRootCause) {
-        const existingIds = [...workingDocs.keys()];
-        const nextNum =
-          existingIds.reduce((max, id) => Math.max(max, Number(id.replace('RC-', '')) || 0), 0) + 1;
-        const newId = `RC-${String(nextNum).padStart(4, '0')}`;
-        const nrc = d.newRootCause;
-        const newDoc: RootCauseDoc = {
-          card: {
-            id: newId,
-            title: maskPii(nrc.title),
-            status: nrc.status,
-            error_codes: nrc.error_codes,
-            log_signatures: nrc.log_signatures,
-            code_locations: nrc.code_locations,
-            services: nrc.services,
-            merchants: nrc.merchants,
-            tickets: d.ticketIds,
-            fix: nrc.fix,
-            seen: d.ticketIds.length,
-            last_seen: dateStr,
-          },
-          filePath: path.join(memory.rootCausesDir, `${newId}.md`),
-          summary: maskPii(nrc.summary),
-          symptoms: nrc.symptoms.map(maskPii).slice(0, 4),
-          mechanism: maskPii(nrc.mechanism),
-          howToCheck: nrc.howToCheck.map(maskPii).slice(0, 4),
-          workaroundOrFix: maskPii(nrc.workaroundOrFix),
-          lessons: d.lesson ? [maskPii(d.lesson)] : [],
-        };
-        workingDocs.set(newId, newDoc);
-        changedRcIds.add(newId);
-        summary.newRootCauses.push(newId);
-
-        if (d.grade) {
-          for (const tid of d.ticketIds) {
-            if (rcaStore.getRca(tid)) {
-              summary.gradedTickets.push({ ticketId: tid, grade: d.grade, rcId: newId });
-              evalLines.push(
-                `| ${dateStr} | ${tid} | ${newId} | ${d.grade} | ${maskPii((d.gradeReason ?? 'New root cause discovered').replace(/\|/g, '/'))} |`,
-              );
-            }
-          }
-        }
-      }
+      summary.costUsd = Number((summary.costUsd + outcome.costUsd).toFixed(5));
+      this.applyDecision(outcome.decision, dateStr, workingDocs, changedRcIds, evalLines, summary);
     }
 
-    // Quiet night: no changes, no PR
-    if (changedRcIds.size === 0 && evalLines.length === 0) {
-      return summary;
-    }
+    if (changedRcIds.size === 0 && evalLines.length === 0) return summary;
 
-    // Build proposed file changes and run secret scan before writing or opening PR
-    const filesToWrite: MemoryFileChange[] = [];
-    for (const rcId of [...changedRcIds].sort()) {
-      const doc = workingDocs.get(rcId)!;
-      const content = maskPii(serializeRootCause(doc));
-      filesToWrite.push({
-        relativePath: `knowledge/root-causes/${rcId}.md`,
-        content,
-      });
-    }
+    const filesToWrite = this.buildFileChanges(dateStr, workingDocs, changedRcIds, evalLines);
+    const secretFindings = filesToWrite
+      .map((file) => ({ file: file.relativePath, scan: scanSecrets(file.content) }))
+      .filter((item) => !item.scan.clean)
+      .map((item) => `${item.file}: ${item.scan.findings.join(', ')}`);
 
-    filesToWrite.push({
-      relativePath: 'knowledge/INDEX.md',
-      content: regenerateIndex([...workingDocs.values()]),
-    });
-
-    if (evalLines.length > 0) {
-      const month = dateStr.slice(0, 7);
-      const evalUpdate = appendEvalEntry(memory.evalsDir, month, evalLines);
-      filesToWrite.push({
-        relativePath: `knowledge/evals/${month}.md`,
-        content: evalUpdate.content,
-      });
-    }
-
-    // Refuse any update containing detected secrets
-    const secretFindings: string[] = [];
-    for (const file of filesToWrite) {
-      const scan = scanSecrets(file.content);
-      if (!scan.clean) {
-        secretFindings.push(`${file.relativePath}: ${scan.findings.join(', ')}`);
-      }
-    }
     if (secretFindings.length > 0) {
       summary.blockedBySecretScan = secretFindings;
       return summary;
     }
 
-    // Optionally persist locally when running in local/demo mode
     if (this.options.writeLocalKnowledge) {
       for (const file of filesToWrite) {
-        const relInsideKnowledge = file.relativePath.replace(/^knowledge\//, '');
-        const absPath = path.resolve(path.dirname(memory.rootCausesDir), relInsideKnowledge);
+        const rel = file.relativePath.replace(/^knowledge\//, '');
+        const absPath = path.resolve(path.dirname(memory.rootCausesDir), rel);
         fs.mkdirSync(path.dirname(absPath), { recursive: true });
         fs.writeFileSync(absPath, file.content, 'utf8');
       }
@@ -326,23 +196,104 @@ export class NightlyLearner {
     return summary;
   }
 
+  private applyDecision(
+    d: NightlyDecision,
+    dateStr: string,
+    workingDocs: Map<string, RootCauseDoc>,
+    changedRcIds: Set<string>,
+    evalLines: string[],
+    summary: NightlyRunSummary,
+  ): void {
+    const { memory, rcaStore } = this.options;
+
+    if (d.action === 'skip') {
+      summary.skippedTickets.push(...d.ticketIds);
+      return;
+    }
+
+    if (d.action === 'update_existing' && d.targetRcId && workingDocs.has(d.targetRcId)) {
+      const doc = workingDocs.get(d.targetRcId)!;
+      recordTicketMatchOnDoc(doc, d.ticketIds, dateStr);
+      if (d.lesson) appendLessonWithCap(doc, d.lesson);
+      changedRcIds.add(doc.card.id);
+      summary.updatedRootCauses.push(doc.card.id);
+      this.recordGrades(d, doc.card.id, dateStr, rcaStore, evalLines, summary);
+      return;
+    }
+
+    if (d.action === 'create_new' && d.newRootCause) {
+      const newId = allocateNextRcId(workingDocs.keys());
+      const newDoc = createNewRootCauseDoc({
+        id: newId,
+        rootCausesDir: memory.rootCausesDir,
+        dateStr,
+        ticketIds: d.ticketIds,
+        lesson: d.lesson,
+        spec: d.newRootCause,
+      });
+      workingDocs.set(newId, newDoc);
+      changedRcIds.add(newId);
+      summary.newRootCauses.push(newId);
+      this.recordGrades(d, newId, dateStr, rcaStore, evalLines, summary);
+    }
+  }
+
+  private recordGrades(
+    d: NightlyDecision,
+    rcId: string,
+    dateStr: string,
+    rcaStore: RcaStateStore,
+    evalLines: string[],
+    summary: NightlyRunSummary,
+  ): void {
+    if (!d.grade) return;
+    for (const tid of d.ticketIds) {
+      if (!rcaStore.getRca(tid)) continue;
+      summary.gradedTickets.push({ ticketId: tid, grade: d.grade, rcId });
+      const note = maskPii((d.gradeReason ?? d.lesson ?? 'Reviewed').replace(/\|/g, '/'));
+      evalLines.push(`| ${dateStr} | ${tid} | ${rcId} | ${d.grade} | ${note} |`);
+    }
+  }
+
+  private buildFileChanges(
+    dateStr: string,
+    workingDocs: Map<string, RootCauseDoc>,
+    changedRcIds: Set<string>,
+    evalLines: string[],
+  ): MemoryFileChange[] {
+    const files: MemoryFileChange[] = [...changedRcIds].sort().map((rcId) => ({
+      relativePath: `knowledge/root-causes/${rcId}.md`,
+      content: maskPii(serializeRootCause(workingDocs.get(rcId)!)),
+    }));
+    files.push({
+      relativePath: 'knowledge/INDEX.md',
+      content: regenerateIndex([...workingDocs.values()]),
+    });
+    if (evalLines.length > 0) {
+      const month = dateStr.slice(0, 7);
+      files.push({
+        relativePath: `knowledge/evals/${month}.md`,
+        content: appendEvalEntry(this.options.memory.evalsDir, month, evalLines),
+      });
+    }
+    return files;
+  }
+
   private async reviewClusterWithLlm(
     cluster: Ticket[],
     memory: MemoryStore,
     rcaStore: RcaStateStore,
-    llm: AnthropicLlmRunner,
+    llm: LlmJsonCompletionPort,
   ): Promise<{ decision: NightlyDecision; costUsd: number }> {
     const compactCluster = cluster.map((t) => ({
       id: t.id,
       title: t.title,
       description: t.description.slice(0, 400),
-      resolution: t.comments
-        .filter((c) => c.author !== 'auto-rca')
-        .map((c) => c.body.slice(0, 300)),
+      resolution: t.comments.filter((c) => c.author !== 'auto-rca').map((c) => c.body.slice(0, 300)),
       linkedPrs: t.linkedPrs ?? [],
       priorAutoRca: rcaStore.getRca(t.id)?.rootCause ?? null,
     }));
-    const existingList = memory.getAllDocs().map((d) => ({
+    const existingRootCauses = memory.getAllDocs().map((d) => ({
       id: d.card.id,
       title: d.card.title,
       error_codes: d.card.error_codes,
@@ -350,10 +301,9 @@ export class NightlyLearner {
 
     const res = await llm.runCompactJsonCall(
       NIGHTLY_GRADER_SYSTEM_PROMPT,
-      JSON.stringify({ tickets: compactCluster, existingRootCauses: existingList }, null, 2),
+      JSON.stringify({ tickets: compactCluster, existingRootCauses }, null, 2),
     );
-    const decision = extractJsonFromText<NightlyDecision>(res.text);
-    return { decision, costUsd: res.costUsd };
+    return { decision: extractJsonFromText<NightlyDecision>(res.text), costUsd: res.costUsd };
   }
 
   private reviewClusterDeterministic(
@@ -398,8 +348,7 @@ export class NightlyLearner {
     }
 
     const first = cluster[0];
-    const resolutionText =
-      first.comments.find((c) => c.author !== 'auto-rca')?.body ?? first.description;
+    const resolutionText = first.comments.find((c) => c.author !== 'auto-rca')?.body ?? first.description;
 
     return {
       costUsd: 0,

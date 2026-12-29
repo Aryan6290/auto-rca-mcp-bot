@@ -1,5 +1,5 @@
-import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWriteJson, readJsonOrDefault } from '../shared/persistence.js';
 import { VerifiedRca } from '../types/rca.js';
 
 export interface RetryRecord {
@@ -25,26 +25,19 @@ const EMPTY_STATE: StateFileShape = {
   dailySpendUsd: {},
 };
 
+const RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 function todayKey(date: Date = new Date()): string {
   return date.toISOString().slice(0, 10);
 }
 
 export class RcaStateStore {
   private readonly filePath: string;
-  private state: StateFileShape = structuredClone(EMPTY_STATE);
+  private state: StateFileShape;
 
   constructor(dataDir: string) {
     this.filePath = path.join(dataDir, 'state.json');
-    this.load();
-  }
-
-  private load(): void {
-    if (!fs.existsSync(this.filePath)) {
-      this.state = structuredClone(EMPTY_STATE);
-      return;
-    }
-    const raw = fs.readFileSync(this.filePath, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<StateFileShape>;
+    const parsed = readJsonOrDefault<Partial<StateFileShape>>(this.filePath, () => structuredClone(EMPTY_STATE));
     this.state = {
       rcas: parsed.rcas ?? {},
       processedTickets: parsed.processedTickets ?? {},
@@ -54,10 +47,7 @@ export class RcaStateStore {
   }
 
   private save(): void {
-    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-    const tmpPath = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(this.state, null, 2), 'utf8');
-    fs.renameSync(tmpPath, this.filePath);
+    atomicWriteJson(this.filePath, this.state);
   }
 
   getRca(ticketId: string): VerifiedRca | undefined {
@@ -104,8 +94,7 @@ export class RcaStateStore {
   recordRetryFailure(ticketId: string, error: string, maxAttempts = 3): RetryRecord {
     const now = new Date().toISOString();
     const existing = this.state.retries[ticketId];
-    const within24h =
-      existing && Date.now() - Date.parse(existing.firstAttemptAt) < 24 * 60 * 60 * 1000;
+    const within24h = existing && Date.now() - Date.parse(existing.firstAttemptAt) < RETRY_WINDOW_MS;
     const attempts = within24h ? existing.attempts + 1 : 1;
     const record: RetryRecord = {
       attempts,

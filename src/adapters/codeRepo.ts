@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { CodeRepositoryPort } from '../domain/ports.js';
 import { assertPathInside } from '../security/guards.js';
 import { scrubOutput } from '../security/scrubber.js';
 
@@ -38,7 +39,7 @@ function hasRipgrep(): boolean {
   return cachedRgAvailable;
 }
 
-export class LocalCodeRepoAdapter {
+export class LocalCodeRepoAdapter implements CodeRepositoryPort {
   constructor(private readonly reposDir: string) {}
 
   listRepos(): string[] {

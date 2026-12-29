@@ -99,11 +99,21 @@ The image uses a multi-stage `node:22-alpine` build, runs as non-root `node`, an
 
 [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) runs `typecheck`, `build`, `vitest`, `setup-demo`, and `benchmark` on Node 20 and 22 for every push and PR to `main`.
 
+## Codebase Structure (DDD / Hexagonal)
+
+- `src/domain/` — Pure ports (`CodeRepositoryPort`, `TicketTrackerPort`, `LlmToolLoopPort`, `LlmJsonCompletionPort`, etc.), RCA policy invariants (`rcaPolicy.ts`), and `RootCause` aggregate logic (`rootCauseEntity.ts`).
+- `src/shared/` — Atomic JSON/NDJSON persistence (`persistence.ts`) and SHA-256/HMAC timing-safe crypto (`crypto.ts`).
+- `src/security/` — Read-only guards, PII/secret scrubber, and SRP-split `userAuthStore.ts`, `rateLimiter.ts`, `auditLogger.ts`.
+- `src/memory/` — Shared RRF ranking (`ranking.ts`), bipartite PPR graph (`graph.ts`), optional GitOps Neo4j backend (`neo4jGraph.ts`), BM25, and Markdown/YAML parser/store.
+- `src/tools/` — Open/closed `ToolRegistry` wired from 7 domain tool modules under `src/tools/domains/`.
+- `src/agent/` & `src/nightly/` — Port-injected investigator, strategy-map verifier, pipeline orchestrator, and nightly learner.
+- `src/adapters/` & `src/mcp/` — Concrete read-only/mock adapters, Streamable HTTP (`/mcp`, `/join`, `/webhooks/linear`) with extracted helpers/view, and `mcp-stdio` server.
+
 ## Scripts
 
 - `npm run typecheck` — TypeScript type check (`tsc --noEmit`)
 - `npm run build` — Compile to `dist/`
-- `npm test` — Run Vitest test suite (8 suites, 31 tests)
+- `npm test` — Run Vitest test suite (9 suites, 36 tests)
 - `npm run benchmark` — Run 20-case retrieval benchmark (BM25 vs. Graph+BM25+RRF)
 - `npm run setup-demo` — Create synthetic dual-version git repos under `demo-repos/`
 - `npm run serve` — Start HTTP server (`/mcp`, `/join`, `/webhooks/linear`, `/health`, `/admin/status`)
