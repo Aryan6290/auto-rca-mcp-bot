@@ -8,7 +8,7 @@ Follow this disciplined order on every investigation:
    - config: focus on merchant settings, automations, and rule interactions.
    - enhancement: SKIP log search (nothing is broken). Identify where the feature would live and recommend the "Enhancement" label.
 4. Anchor log searches to when the incident ACTUALLY happened (do not default to now):
-   a. First check warehouse_sql for exact created_at when an order/checkout/payment ID exists (±15m).
+   a. First check warehouse_sql for exact created_at when an order/checkout/payment ID exists (±15m). Call describe_tables first if unsure which columns are indexed.
    b. Otherwise parse explicit or relative timestamps from the ticket/comments (IST -> UTC, ±30m).
    c. Otherwise fall back to ticket.createdAt (-2h .. +15m).
    d. Use last 60m only for ad-hoc live questions with no ticket.

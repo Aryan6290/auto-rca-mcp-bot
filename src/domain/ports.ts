@@ -95,8 +95,19 @@ export interface StorefrontGraphqlPort {
   query(document: string, variables?: Record<string, unknown>): Promise<unknown>;
 }
 
+export interface TableColumnSchema {
+  table: string;
+  column: string;
+  dataType: string;
+  nullable: boolean;
+  indexed: boolean;
+}
+
 export interface WarehousePort {
   select(sql: string): Promise<{ columns: string[]; rows: Array<Record<string, unknown>> }>;
+  describeTables?(
+    tables?: string[],
+  ): Promise<{ allowedTables: string[]; columns: TableColumnSchema[] }>;
 }
 
 export interface MemoryFileChange {

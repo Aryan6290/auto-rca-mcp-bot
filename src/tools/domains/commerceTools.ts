@@ -32,11 +32,28 @@ export function createCommerceTools(): ToolDefinition[] {
     },
     {
       name: 'warehouse_sql',
-      description: 'Run a single read-only SELECT query against the data warehouse.',
+      description: 'Run a single read-only SELECT query against allowlisted tables in the database or warehouse.',
       schema: z.object({ sql: z.string().min(1) }),
       handler: async (input, ctx) => {
         const safeSql = assertReadOnlySql(String(input.sql));
         return ctx.warehouse.select(safeSql);
+      },
+    },
+    {
+      name: 'describe_tables',
+      description: 'List columns, types, nullability, and indexed flags for allowlisted read-only database tables.',
+      schema: z.object({
+        tables: z.array(z.string().min(1)).optional(),
+      }),
+      handler: async (input, ctx) => {
+        if (!ctx.warehouse.describeTables) {
+          return {
+            allowedTables: [],
+            columns: [],
+            note: 'Schema introspection is not supported by the configured warehouse adapter.',
+          };
+        }
+        return ctx.warehouse.describeTables(input.tables as string[] | undefined);
       },
     },
   ];

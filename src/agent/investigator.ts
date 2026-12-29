@@ -25,6 +25,7 @@ const FULL_INVESTIGATION_TOOLS = [
   'code_history',
   'merchant_settings_get',
   'storefront_graphql',
+  'describe_tables',
   'warehouse_sql',
   'reference',
 ];

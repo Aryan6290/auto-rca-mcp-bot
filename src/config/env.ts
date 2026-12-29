@@ -53,6 +53,12 @@ const RawEnvSchema = z.object({
   WAREHOUSE_SQL_URL: z.string().optional().default(''),
   WAREHOUSE_SQL_TOKEN: z.string().optional().default(''),
 
+  DATABASE_READONLY_URL: z.string().optional().default(''),
+  DB_ALLOWED_TABLES: z.string().default('orders,ledger_entries,checkout_events,subscriptions'),
+  DB_MAX_ROWS: z.coerce.number().int().positive().max(500).default(100),
+  DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(250).max(30000).default(5000),
+  DB_POOL_MAX: z.coerce.number().int().min(1).max(10).default(4),
+
   SUBSCRIPTIONS_API_URL: z.string().optional().default(''),
   SUBSCRIPTIONS_API_TOKEN: z.string().optional().default(''),
 
@@ -104,6 +110,11 @@ export interface AppConfig {
   storefrontGraphqlToken: string;
   warehouseSqlUrl: string;
   warehouseSqlToken: string;
+  databaseReadonlyUrl: string;
+  dbAllowedTables: string[];
+  dbMaxRows: number;
+  dbStatementTimeoutMs: number;
+  dbPoolMax: number;
   subscriptionsApiUrl: string;
   subscriptionsApiToken: string;
   neo4jUri: string;
@@ -128,6 +139,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd: string = p
     parsed.ADMIN_API_URL ||
     parsed.STOREFRONT_GRAPHQL_URL ||
     parsed.WAREHOUSE_SQL_URL ||
+    parsed.DATABASE_READONLY_URL ||
     parsed.SUBSCRIPTIONS_API_URL,
   );
   const demoMode = parsed.DEMO_MODE ?? !hasAnyLiveCred;
@@ -164,6 +176,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd: string = p
     storefrontGraphqlToken: parsed.STOREFRONT_GRAPHQL_TOKEN,
     warehouseSqlUrl: parsed.WAREHOUSE_SQL_URL,
     warehouseSqlToken: parsed.WAREHOUSE_SQL_TOKEN,
+    databaseReadonlyUrl: parsed.DATABASE_READONLY_URL,
+    dbAllowedTables: parsed.DB_ALLOWED_TABLES.split(',').map((t) => t.trim()).filter(Boolean),
+    dbMaxRows: parsed.DB_MAX_ROWS,
+    dbStatementTimeoutMs: parsed.DB_STATEMENT_TIMEOUT_MS,
+    dbPoolMax: parsed.DB_POOL_MAX,
     subscriptionsApiUrl: parsed.SUBSCRIPTIONS_API_URL,
     subscriptionsApiToken: parsed.SUBSCRIPTIONS_API_TOKEN,
     neo4jUri: parsed.NEO4J_URI,

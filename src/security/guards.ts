@@ -114,6 +114,83 @@ export function assertReadOnlySql(sql: string): string {
   return trimmed.replace(/;\s*$/, '');
 }
 
+const FORBIDDEN_DB_FUNCTIONS_AND_CATALOGS = [
+  'pg_sleep',
+  'pg_read_file',
+  'pg_read_binary_file',
+  'pg_ls_dir',
+  'pg_stat_file',
+  'lo_import',
+  'lo_export',
+  'dblink',
+  'dblink_exec',
+  'pg_terminate_backend',
+  'pg_cancel_backend',
+  'pg_reload_conf',
+  'pg_shadow',
+  'pg_authid',
+  'pg_user_mappings',
+];
+
+function extractCteNames(sanitizedSql: string): Set<string> {
+  const ctes = new Set<string>();
+  const cteRegex = /(?:^|,)\s*(?:WITH(?:\s+RECURSIVE)?\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s+AS\s*\(/gi;
+  if (/^\s*WITH\b/i.test(sanitizedSql)) {
+    let m: RegExpExecArray | null;
+    cteRegex.lastIndex = 0;
+    while ((m = cteRegex.exec(sanitizedSql)) !== null) {
+      if (m[1]) ctes.add(m[1].toLowerCase());
+    }
+  }
+  return ctes;
+}
+
+function normalizeTableIdent(raw: string): string {
+  const cleaned = raw.replace(/"/g, '').trim().toLowerCase();
+  const parts = cleaned.split('.');
+  return parts[parts.length - 1] ?? cleaned;
+}
+
+/**
+ * Defense-in-depth SQL validator for real database scanning:
+ * 1. Enforces single read-only SELECT / WITH ... SELECT via `assertReadOnlySql`.
+ * 2. Blocks dangerous PostgreSQL server-side functions and credential catalogs.
+ * 3. When `allowedTables` is provided, rejects any referenced FROM/JOIN table outside the allowlist
+ *    (while permitting local CTE names declared in `WITH <cte> AS (...)`).
+ */
+export function assertSafeDatabaseSql(sql: string, allowedTables?: string[]): string {
+  const safe = assertReadOnlySql(sql);
+  const sanitized = stripSqlCommentsAndStrings(safe);
+
+  for (const name of FORBIDDEN_DB_FUNCTIONS_AND_CATALOGS) {
+    if (new RegExp(`\\b${name}\\b`, 'i').test(sanitized)) {
+      throw new SecurityGuardError(
+        `Database function or catalog "${name}" is forbidden in read-only mode`,
+        'FORBIDDEN_DB_FUNCTION',
+      );
+    }
+  }
+
+  if (allowedTables && allowedTables.length > 0) {
+    const allowedSet = new Set(allowedTables.map((t) => normalizeTableIdent(t)));
+    const cteNames = extractCteNames(sanitized);
+    const refRegex = /\b(?:FROM|JOIN)\s+((?:"?[a-zA-Z_][a-zA-Z0-9_]*"?\.)?"?[a-zA-Z_][a-zA-Z0-9_]*"?)(?!\s*\()/gi;
+    let m: RegExpExecArray | null;
+    refRegex.lastIndex = 0;
+    while ((m = refRegex.exec(sanitized)) !== null) {
+      const table = normalizeTableIdent(m[1]);
+      if (!cteNames.has(table) && !allowedSet.has(table)) {
+        throw new SecurityGuardError(
+          `Table "${table}" is not in the read-only allowlist (${[...allowedSet].join(', ')})`,
+          'DISALLOWED_TABLE',
+        );
+      }
+    }
+  }
+
+  return safe;
+}
+
 function stripGraphqlCommentsAndStrings(query: string): string {
   return query
     .replace(/#[^\r\n]*/g, ' ')

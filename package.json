@@ -1,7 +1,7 @@
 {
   "name": "auto-rca",
   "version": "1.0.0",
-  "description": "Evidence-backed L2 root-cause analysis engine & 14-tool read-only MCP server with two-pass verification, PPR/Neo4j + BM25 memory, and GitOps learning.",
+  "description": "Evidence-backed L2 root-cause analysis engine & 15-tool read-only MCP server with two-pass verification, PPR/Neo4j + BM25 memory, and GitOps learning.",
   "type": "module",
   "scripts": {
     "build": "tsc",
@@ -19,12 +19,14 @@
     "dotenv": "^16.4.7",
     "neo4j-driver": "^6.3.2",
     "node-cron": "^3.0.3",
+    "pg": "^8.23.1",
     "yaml": "^2.7.0",
     "zod": "^3.24.2"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",
     "@types/node-cron": "^3.0.11",
+    "@types/pg": "^8.23.1",
     "tsx": "^4.19.3",
     "typescript": "^5.7.3",
     "vitest": "^3.0.5"

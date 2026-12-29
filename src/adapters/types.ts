@@ -13,6 +13,7 @@ export type {
   StorefrontGraphqlPort as StorefrontGraphqlClient,
   SubscriptableItemStat,
   SubscriptionsPort as SubscriptionsClient,
+  TableColumnSchema,
   TicketTrackerPort as TicketTracker,
   TopSubscriptableItemsParams,
   TopSubscriptableItemsResult,

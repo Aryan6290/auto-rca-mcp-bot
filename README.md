@@ -2,14 +2,14 @@
 
 [![CI](https://github.com/Aryan6290/auto-rca-mcp-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/Aryan6290/auto-rca-mcp-bot/actions/workflows/ci.yml)
 
-**Evidence-backed L2 root-cause analysis engine & 14-tool read-only MCP server with two-pass verification, PPR/Neo4j + BM25 memory, and GitOps learning.**
+**Evidence-backed L2 root-cause analysis engine & 15-tool read-only MCP server with two-pass verification, PPR/Neo4j + BM25 memory, and GitOps learning.**
 
 Built in TypeScript using **DDD / Hexagonal Architecture (Ports & Adapters)**, with hard safety invariants enforced in code rather than prompts.
 
 ## Core Capabilities
 
 1. **Two-pass Automatic RCA Pipeline** — investigates tickets using read-only tools (`bug`, `config`, and `enhancement` routing), independently re-verifies every citation in a second fresh-context pass, enforces deterministic invariants in code, and produces dual comments (plain-language Support summary + technical Engineering breakdown with evidence table).
-2. **14-tool Read-Only MCP Server (HTTP + Stdio)** — exposes investigation, memory, code, warehouse, formatting, and subscriptions-analytics tools plus 2 built-in prompts (`investigate_ticket`, `query`) over **Streamable HTTP** (`/mcp` + `/join` onboarding with hashed bearer keys, 60 req/min rate limiting, and NDJSON audit logs) and local **Stdio** (`mcp-stdio`). All tools declare `readOnlyHint: true`.
+2. **15-tool Read-Only MCP Server (HTTP + Stdio)** — exposes investigation, memory, code, database/schema, formatting, and subscriptions-analytics tools plus 2 built-in prompts (`investigate_ticket`, `query`) over **Streamable HTTP** (`/mcp` + `/join` onboarding with hashed bearer keys, 60 req/min rate limiting, and NDJSON audit logs) and local **Stdio** (`mcp-stdio`). All tools declare `readOnlyHint: true`.
 3. **Hybrid Knowledge Graph Memory (In-Memory PPR or Neo4j)** — git-tracked Markdown/YAML root-cause cards (`knowledge/root-causes/`, 15 synthetic cards) indexed into a weighted bipartite graph (IDF × fact-type weights, Personalized PageRank `α = 0.25`, 40 iterations) fused with BM25 via Reciprocal Rank Fusion. Optionally mirrors to **Neo4j 5 Community** via idempotent GitOps sync with automatic in-memory fallback.
 4. **Nightly Learning Loop (PR-Gated)** — free deterministic fast path for known causes, fact-based ticket clustering, compact LLM grading (`match` / `partial` / `miss`), FIFO-5 lessons, secret scanning gate, and PR-only updates restricted to `knowledge/` on `memory/*` branches.
 
@@ -20,7 +20,7 @@ Built in TypeScript using **DDD / Hexagonal Architecture (Ports & Adapters)**, w
                          │             auto-rca             │
                          └──────────────────────────────────┘
   Linear webhook/CLI ──► │  1. Two-pass RCA pipeline        │
-  HTTP / Stdio MCP   ──► │  2. 14-tool read-only MCP server │ ◄── /join onboarding
+  HTTP / Stdio MCP   ──► │  2. 15-tool read-only MCP server │ ◄── /join onboarding
   10 PM cron job     ──► │  3. Nightly GitOps learner       │
                          └────────────────┬─────────────────┘
                                           │
@@ -35,7 +35,7 @@ Built in TypeScript using **DDD / Hexagonal Architecture (Ports & Adapters)**, w
    • Subscriptions analytics (GET only)
 ```
 
-## 14 Read-Only MCP Tools
+## 15 Read-Only MCP Tools
 
 | Domain | Tool | Purpose | Key Guardrail |
 |---|---|---|---|
@@ -49,7 +49,8 @@ Built in TypeScript using **DDD / Hexagonal Architecture (Ports & Adapters)**, w
 | **Code** | `code_history` | Recent commits / `git log -S` lookup | `execFile` (no shell) |
 | **Commerce** | `merchant_settings_get` | Read coupons, automations, webhook versions | `GET`/`HEAD` only |
 | **Commerce** | `storefront_graphql` | Query storefront products/discounts | Mutations blocked |
-| **Commerce** | `warehouse_sql` | Order, ledger, and event history | Single `SELECT` only |
+| **Commerce** | `warehouse_sql` | Order, ledger, and event history | Single `SELECT`, allowlist + row cap |
+| **Commerce** | `describe_tables` | Columns, types, and indexed flags | Allowlisted tables only |
 | **Subscriptions** | `get_top_subscriptable_items` | Top subscribed items over `N` months/days | `GET`-only |
 | **Formatting** | `format_rca` | Enforce invariants + render dual comments | Diffs stripped |
 | **Formatting** | `format_answer` | 5-part plain-language `/query` output | Tech details stripped |
@@ -127,6 +128,15 @@ Configure `AWS_REGION` and `AWS_LOG_GROUPS_JSON` (with IAM role or standard AWS 
   4. `now - 60m` only for ad-hoc live MCP queries with no ticket
 - Single-query window *width* is clamped to `CLOUDWATCH_MAX_WINDOW_MINUTES` (default `360`) to cap scan cost without blocking historical dates.
 
+## Read-Only Database Scanning (PostgreSQL)
+
+Set `DATABASE_READONLY_URL` (pointing to a **read replica** with a dedicated read-only DB role) to enable direct PostgreSQL scanning with defense-in-depth guardrails:
+
+- `assertSafeDatabaseSql()` enforces single `SELECT` / `WITH ... SELECT`, blocks dangerous functions/catalogs (`pg_sleep`, `pg_read_file`, `dblink`, `pg_shadow`, etc.), and restricts `FROM`/`JOIN` tables to `DB_ALLOWED_TABLES` (CTE aliases allowed).
+- Every query is wrapped with `LIMIT DB_MAX_ROWS` (default `100`) and executed inside `BEGIN TRANSACTION READ ONLY` with `SET LOCAL statement_timeout` (default `5000ms`), `SET LOCAL lock_timeout = '1000ms'`, and guaranteed `ROLLBACK`.
+- Pool concurrency is capped via `DB_POOL_MAX` (default `4`).
+- `describe_tables` exposes columns, types, and indexed flags for allowlisted tables so the agent filters on indexed keys.
+
 ## Docker
 
 ```bash
@@ -157,7 +167,7 @@ Multi-stage `node:22-alpine` build, non-root `node` user, built-in `/health` che
 
 - `npm run typecheck` — TypeScript type check (`tsc --noEmit`)
 - `npm run build` — Compile to `dist/`
-- `npm test` — Run Vitest test suite (10 suites, 42 tests)
+- `npm test` — Run Vitest test suite (11 suites, 47 tests)
 - `npm run benchmark` — Run 20-case retrieval benchmark (BM25 vs. Graph+BM25+RRF)
 - `npm run setup-demo` — Create synthetic dual-version git repos under `demo-repos/`
 - `npm run serve` — Start HTTP server (`/mcp`, `/join`, `/webhooks/linear`, `/health`, `/admin/status`)

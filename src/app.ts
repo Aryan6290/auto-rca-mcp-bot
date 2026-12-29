@@ -20,6 +20,7 @@ import {
   MockWarehouseClient,
 } from './adapters/mock.js';
 import { HttpSubscriptionsClient, MockSubscriptionsClient } from './adapters/subscriptions.js';
+import { PostgresWarehouseAdapter } from './adapters/postgresWarehouse.js';
 import { TicketInvestigator } from './agent/investigator.js';
 import { AnthropicLlmRunner } from './agent/llm.js';
 import { AutoRcaPipeline } from './agent/pipeline.js';
@@ -64,9 +65,17 @@ function createAdapters(config: AppConfig) {
         ? new HttpStorefrontGraphqlClient(config.storefrontGraphqlUrl, config.storefrontGraphqlToken)
         : new MockStorefrontGraphqlClient(),
     warehouse:
-      useLive && config.warehouseSqlUrl
-        ? new HttpWarehouseClient(config.warehouseSqlUrl, config.warehouseSqlToken)
-        : new MockWarehouseClient(),
+      useLive && config.databaseReadonlyUrl
+        ? new PostgresWarehouseAdapter({
+            connectionString: config.databaseReadonlyUrl,
+            allowedTables: config.dbAllowedTables,
+            maxRows: config.dbMaxRows,
+            statementTimeoutMs: config.dbStatementTimeoutMs,
+            poolMax: config.dbPoolMax,
+          })
+        : useLive && config.warehouseSqlUrl
+          ? new HttpWarehouseClient(config.warehouseSqlUrl, config.warehouseSqlToken)
+          : new MockWarehouseClient(),
     subscriptions:
       useLive && config.subscriptionsApiUrl
         ? new HttpSubscriptionsClient(config.subscriptionsApiUrl, config.subscriptionsApiToken)

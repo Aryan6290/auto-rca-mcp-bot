@@ -4,7 +4,8 @@ import path from 'node:path';
 import {
   assertReadOnlyGraphql,
   assertReadOnlyHttpMethod,
-  assertReadOnlySql,
+  assertSafeDatabaseSql,
+  SecurityGuardError,
 } from '../security/guards.js';
 import { Ticket } from '../types/rca.js';
 import {
@@ -336,8 +337,57 @@ export class MockStorefrontGraphqlClient implements StorefrontGraphqlClient {
 }
 
 export class MockWarehouseClient implements WarehouseClient {
+  private readonly schemaColumns = [
+    { table: 'orders', column: 'order_id', dataType: 'text', nullable: false, indexed: true },
+    { table: 'orders', column: 'checkout_id', dataType: 'text', nullable: false, indexed: true },
+    { table: 'orders', column: 'merchant', dataType: 'text', nullable: false, indexed: true },
+    { table: 'orders', column: 'payment_status', dataType: 'text', nullable: false, indexed: false },
+    { table: 'orders', column: 'paid_amount', dataType: 'numeric', nullable: false, indexed: false },
+    { table: 'orders', column: 'expected_amount', dataType: 'numeric', nullable: false, indexed: false },
+    { table: 'orders', column: 'served_version', dataType: 'text', nullable: false, indexed: false },
+    { table: 'orders', column: 'created_at', dataType: 'timestamptz', nullable: false, indexed: true },
+    { table: 'ledger_entries', column: 'entry_id', dataType: 'text', nullable: false, indexed: true },
+    { table: 'ledger_entries', column: 'checkout_id', dataType: 'text', nullable: false, indexed: true },
+    { table: 'ledger_entries', column: 'merchant', dataType: 'text', nullable: false, indexed: true },
+    { table: 'ledger_entries', column: 'amount', dataType: 'numeric', nullable: false, indexed: false },
+    { table: 'ledger_entries', column: 'entry_type', dataType: 'text', nullable: false, indexed: false },
+    { table: 'ledger_entries', column: 'idempotency_key', dataType: 'text', nullable: true, indexed: true },
+    { table: 'ledger_entries', column: 'created_at', dataType: 'timestamptz', nullable: false, indexed: true },
+    { table: 'checkout_events', column: 'event_id', dataType: 'text', nullable: false, indexed: true },
+    { table: 'checkout_events', column: 'checkout_id', dataType: 'text', nullable: false, indexed: true },
+    { table: 'checkout_events', column: 'event_type', dataType: 'text', nullable: false, indexed: false },
+    { table: 'checkout_events', column: 'served_version', dataType: 'text', nullable: false, indexed: false },
+    { table: 'checkout_events', column: 'created_at', dataType: 'timestamptz', nullable: false, indexed: true },
+    { table: 'subscriptions', column: 'subscription_id', dataType: 'text', nullable: false, indexed: true },
+    { table: 'subscriptions', column: 'item_id', dataType: 'text', nullable: false, indexed: true },
+    { table: 'subscriptions', column: 'merchant', dataType: 'text', nullable: false, indexed: true },
+    { table: 'subscriptions', column: 'status', dataType: 'text', nullable: false, indexed: false },
+    { table: 'subscriptions', column: 'created_at', dataType: 'timestamptz', nullable: false, indexed: true },
+  ];
+  private readonly allowedTables = ['orders', 'ledger_entries', 'checkout_events', 'subscriptions'];
+
+  async describeTables(requestedTables?: string[]) {
+    const targets =
+      requestedTables && requestedTables.length > 0
+        ? requestedTables.map((t) => t.trim().toLowerCase()).filter(Boolean)
+        : this.allowedTables;
+    const allowedSet = new Set(this.allowedTables);
+    for (const tbl of targets) {
+      if (!allowedSet.has(tbl)) {
+        throw new SecurityGuardError(
+          `Table "${tbl}" is not in the read-only allowlist (${this.allowedTables.join(', ')})`,
+          'DISALLOWED_TABLE',
+        );
+      }
+    }
+    return {
+      allowedTables: this.allowedTables,
+      columns: this.schemaColumns.filter((c) => targets.includes(c.table)),
+    };
+  }
+
   async select(sql: string): Promise<{ columns: string[]; rows: Array<Record<string, unknown>> }> {
-    const safeSql = assertReadOnlySql(sql);
+    const safeSql = assertSafeDatabaseSql(sql, this.allowedTables);
     const lower = safeSql.toLowerCase();
     if (lower.includes('ledger_entries')) {
       return {
