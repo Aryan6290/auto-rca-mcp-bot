@@ -1,7 +1,7 @@
 {
   "name": "auto-rca",
   "version": "1.0.0",
-  "description": "Standalone root-cause analysis assistant with knowledge graph memory, MCP investigation toolbox, two-pass verified RCA pipeline, and nightly learning loop.",
+  "description": "Evidence-backed L2 root-cause analysis engine & 14-tool read-only MCP server with two-pass verification, PPR/Neo4j + BM25 memory, and GitOps learning.",
   "type": "module",
   "scripts": {
     "build": "tsc",

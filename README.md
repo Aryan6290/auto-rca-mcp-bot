@@ -1,34 +1,58 @@
 # auto-rca
 
-Standalone, clean-room TypeScript implementation of an automated root-cause analysis assistant with:
+[![CI](https://github.com/Aryan6290/auto-rca-mcp-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/Aryan6290/auto-rca-mcp-bot/actions/workflows/ci.yml)
 
-1. **Two-pass Automatic RCA Pipeline** — investigates tickets using read-only tools, re-checks every piece of evidence in an independent verifier pass, enforces deterministic guardrails in code, and outputs dual comments (plain-language Support summary + technical Engineering breakdown with evidence table).
-2. **MCP Investigation Toolbox (14 read-only tools)** — exposes 14 read-only tools (including `get_top_subscriptable_items` for subscription lookback analytics) and 2 built-in prompts (`investigate_ticket`, `query`) over both **Streamable HTTP** (`/mcp` + `/join`, per-user hashed bearer tokens, 60 req/min rate limiting, NDJSON audit logging) and local **Stdio** (`mcp-stdio`).
-3. **Git-Tracked Team Memory & Knowledge Graph** — pure in-memory weighted bipartite graph + Personalized PageRank (40 iterations, `alpha = 0.25`) combined with BM25 via Reciprocal Rank Fusion over 15 synthetic Markdown/YAML root-cause cards.
-4. **Nightly Learning Loop** — deterministic fast path (0 LLM calls for clear matches), compact cluster grading (`match` / `partial` / `miss`), 1-line lessons (FIFO cap of 5), secret scanning, and PR-only updates via an isolated GitHub writer client.
+**Evidence-backed L2 root-cause analysis engine & 14-tool read-only MCP server with two-pass verification, PPR/Neo4j + BM25 memory, and GitOps learning.**
+
+Built in TypeScript using **DDD / Hexagonal Architecture (Ports & Adapters)**, with hard safety invariants enforced in code rather than prompts.
+
+## Core Capabilities
+
+1. **Two-pass Automatic RCA Pipeline** — investigates tickets using read-only tools (`bug`, `config`, and `enhancement` routing), independently re-verifies every citation in a second fresh-context pass, enforces deterministic invariants in code, and produces dual comments (plain-language Support summary + technical Engineering breakdown with evidence table).
+2. **14-tool Read-Only MCP Server (HTTP + Stdio)** — exposes investigation, memory, code, warehouse, formatting, and subscriptions-analytics tools plus 2 built-in prompts (`investigate_ticket`, `query`) over **Streamable HTTP** (`/mcp` + `/join` onboarding with hashed bearer keys, 60 req/min rate limiting, and NDJSON audit logs) and local **Stdio** (`mcp-stdio`). All tools declare `readOnlyHint: true`.
+3. **Hybrid Knowledge Graph Memory (In-Memory PPR or Neo4j)** — git-tracked Markdown/YAML root-cause cards (`knowledge/root-causes/`, 15 synthetic cards) indexed into a weighted bipartite graph (IDF × fact-type weights, Personalized PageRank `α = 0.25`, 40 iterations) fused with BM25 via Reciprocal Rank Fusion. Optionally mirrors to **Neo4j 5 Community** via idempotent GitOps sync with automatic in-memory fallback.
+4. **Nightly Learning Loop (PR-Gated)** — free deterministic fast path for known causes, fact-based ticket clustering, compact LLM grading (`match` / `partial` / `miss`), FIFO-5 lessons, secret scanning gate, and PR-only updates restricted to `knowledge/` on `memory/*` branches.
 
 ## Architecture
 
 ```
-                         ┌──────────────────────────────┐
-                         │           auto-rca           │
-                         └──────────────────────────────┘
-  Linear webhook/CLI ──► │  1. Two-pass RCA pipeline    │
-  HTTP / Stdio MCP   ──► │  2. 14-tool MCP server       │ ◄── /join onboarding
-  10 PM cron job     ──► │  3. Nightly memory learner   │
-                         └──────────────┬───────────────┘
-                                        │
-                  ┌─────────────────────┴─────────────────────┐
-                  ▼                                           ▼
-     14 Read-Only Tools                            In-Memory Memory Engine
-     • Local dual-version code repos               • knowledge/root-causes/*.md (15 cards)
-       (latest & stable, rg + TS fallback)         • Weighted Bipartite Graph (IDF)
-     • Production logs API                         • Personalized PageRank (α=0.25)
-     • Merchant settings (GET only)                • BM25 + RRF Ranker (sub-ms)
-     • Storefront GraphQL (query only)             • PII & Secret Scrubber
-     • Warehouse SQL (single SELECT only)
-     • Subscriptions analytics (GET only)
+                         ┌──────────────────────────────────┐
+                         │             auto-rca             │
+                         └──────────────────────────────────┘
+  Linear webhook/CLI ──► │  1. Two-pass RCA pipeline        │
+  HTTP / Stdio MCP   ──► │  2. 14-tool read-only MCP server │ ◄── /join onboarding
+  10 PM cron job     ──► │  3. Nightly GitOps learner       │
+                         └────────────────┬─────────────────┘
+                                          │
+                ┌─────────────────────────┴─────────────────────────┐
+                ▼                                                   ▼
+   Domain Ports & 14 Tools                            Hybrid Memory Engine
+   • Dual-version repos (latest/stable)               • knowledge/root-causes/*.md (15 cards)
+     rg + pure-TS search fallback                     • In-memory Bipartite PPR (α=0.25)
+   • Production logs & merchant admin (GET)           • Optional Neo4j 5 GitOps mirror
+   • Storefront GraphQL (query only)                  • BM25 + RRF Ranker (sub-ms)
+   • Warehouse SQL (single SELECT only)               • PII & Secret Scrubber
+   • Subscriptions analytics (GET only)
 ```
+
+## 14 Read-Only MCP Tools
+
+| Domain | Tool | Purpose | Key Guardrail |
+|---|---|---|---|
+| **Tickets** | `get_auto_rca` | Fetch a saved automatic RCA draft | `readOnlyHint: true` |
+| **Tickets** | `get_ticket` | Read ticket description, labels, comments | PII scrubbed |
+| **Memory** | `find_similar` | Query Neo4j or in-memory PPR + BM25 + RRF graph | Automatic fallback |
+| **Memory** | `reference` | Playbook, API catalogue, table map, pattern router | Static read-only |
+| **Observability** | `search_logs` | Search logs by service, version, merchant, window | `GET`-only + scrubbed |
+| **Code** | `search_code` | Cross-repo search (`latest`/`stable`, `rg` or TS) | Blocks `.env`/`.git` |
+| **Code** | `read_code` | Bounded numbered line range from repo version | Path + symlink guard |
+| **Code** | `code_history` | Recent commits / `git log -S` lookup | `execFile` (no shell) |
+| **Commerce** | `merchant_settings_get` | Read coupons, automations, webhook versions | `GET`/`HEAD` only |
+| **Commerce** | `storefront_graphql` | Query storefront products/discounts | Mutations blocked |
+| **Commerce** | `warehouse_sql` | Order, ledger, and event history | Single `SELECT` only |
+| **Subscriptions** | `get_top_subscriptable_items` | Top subscribed items over `N` months/days | `GET`-only |
+| **Formatting** | `format_rca` | Enforce invariants + render dual comments | Diffs stripped |
+| **Formatting** | `format_answer` | 5-part plain-language `/query` output | Tech details stripped |
 
 ## Quick Start (Offline Demo Mode)
 
@@ -45,9 +69,9 @@ npm run cli -- nightly
 npm run serve
 ```
 
-Then open `http://localhost:3100/join` with an `@acme.com` email and invite code `demo-invite-2026` (or configure `.env` from `.env.example`).
+Open `http://localhost:3100/join` with any `@acme.com` email and invite code `demo-invite-2026` (configure real credentials via `.env` from `.env.example`).
 
-For local MCP clients (Stdio transport, no background server required):
+For local MCP clients using Stdio transport (no background server required):
 
 ```bash
 node dist/cli.js mcp-stdio
@@ -59,14 +83,14 @@ Run `npm run benchmark` to evaluate **20 synthetic queries** (exact, paraphrased
 
 | Method | Top-1 | Top-3 | MRR | Avg Latency |
 |---|---|---|---|---|
-| Graph + BM25 + RRF | 19/20 (95%) | 20/20 (100%) | 0.9750 | 0.416 ms |
-| BM25 only | 19/20 (95%) | 20/20 (100%) | 0.9750 | 0.021 ms |
+| Graph + BM25 + RRF | 19/20 (95%) | 20/20 (100%) | 0.9750 | 0.440 ms |
+| BM25 only | 19/20 (95%) | 20/20 (100%) | 0.9750 | 0.019 ms |
 
-*Engineering note:* Building the benchmark caught a scoring bug where `seenBoost`/`recencyBoost` exceeded the RRF rank-1 vs rank-2 gap (`1/61 − 1/62 ≈ 0.000265`), dropping hybrid Top-1 to 80%. Rescaling both boosts as gentle tie-breakers lifted Top-1 from 80% to 95% (100% Top-3). On this small 15-card synthetic corpus BM25 ties on Top-1/Top-3; the bipartite graph adds deterministic fact-link traversal and match explainability (`matchedFacts`) without embeddings or an external DB.
+*Engineering note:* Building the benchmark caught a scoring bug where `seenBoost`/`recencyBoost` exceeded the RRF rank-1 vs rank-2 gap (`1/61 − 1/62 ≈ 0.000265`), dropping hybrid Top-1 to 80%. Rescaling both boosts as gentle tie-breakers lifted Top-1 from 80% to 95% (100% Top-3). On this small 15-card synthetic corpus BM25 ties on Top-1/Top-3; the bipartite graph adds deterministic fact-link traversal and match explainability (`matchedFacts`) without embeddings.
 
 ## Optional Neo4j Backend (GitOps Sync)
 
-`knowledge/root-causes/*.md` in git remains the single source of truth. Nightly updates still flow through human-reviewed `memory/*` pull requests—the LLM never writes directly to Neo4j. When `NEO4J_URI` is configured, Neo4j is synced idempotently (`MERGE` + stale node/edge pruning) on server startup or on demand via `npm run cli -- sync-graph`. If Neo4j is unset or unreachable, retrieval falls back automatically to the in-memory PPR + BM25 engine.
+`knowledge/root-causes/*.md` in git remains the single source of truth. Nightly updates flow through human-reviewed `memory/*` pull requests—the LLM never writes directly to Neo4j. When `NEO4J_URI` is configured, Neo4j is synced idempotently (`MERGE` + stale node/edge pruning) on server startup or on demand via `npm run cli -- sync-graph`. If Neo4j is unset or unreachable, retrieval falls back automatically to the in-memory PPR + BM25 engine.
 
 ```bash
 docker compose up --build
@@ -93,11 +117,7 @@ docker build -t auto-rca .
 docker run --rm -p 3100:3100 auto-rca
 ```
 
-The image uses a multi-stage `node:22-alpine` build, runs as non-root `node`, and exposes a `/health` check on port `3100`.
-
-## CI
-
-[`.github/workflows/ci.yml`](./.github/workflows/ci.yml) runs `typecheck`, `build`, `vitest`, `setup-demo`, and `benchmark` on Node 20 and 22 for every push and PR to `main`.
+Multi-stage `node:22-alpine` build, non-root `node` user, built-in `/health` check on port `3100`.
 
 ## Codebase Structure (DDD / Hexagonal)
 
@@ -109,7 +129,14 @@ The image uses a multi-stage `node:22-alpine` build, runs as non-root `node`, an
 - `src/agent/` & `src/nightly/` — Port-injected investigator, strategy-map verifier, pipeline orchestrator, and nightly learner.
 - `src/adapters/` & `src/mcp/` — Concrete read-only/mock adapters, Streamable HTTP (`/mcp`, `/join`, `/webhooks/linear`) with extracted helpers/view, and `mcp-stdio` server.
 
-## Scripts
+## Security Guardrails
+
+- **Read-only everywhere:** SQL allows only a single `SELECT`/`WITH ... SELECT`; GraphQL blocks `mutation`/`subscription`; admin and subscriptions APIs allow only `GET`/`HEAD`; path traversal and `.env`/`.git` reads are blocked; mutating tools and chained shell commands are blocked.
+- **Deterministic RCA invariants:** unverified code locations are programmatically demoted to *suspected*; confidence is forced to `low` when status is `cannot_verify` or `needs_info`; fenced code blocks and unified diffs are stripped before posting.
+- **PII & Secret protection:** emails and phone numbers are masked; secret patterns are redacted in outputs and block nightly memory PRs if found.
+- **Least-privilege memory bot:** `IsolatedGitHubMemoryWriter` only writes under `knowledge/` on `memory/*` branches and never merges.
+
+## Scripts & CI
 
 - `npm run typecheck` — TypeScript type check (`tsc --noEmit`)
 - `npm run build` — Compile to `dist/`
@@ -118,9 +145,11 @@ The image uses a multi-stage `node:22-alpine` build, runs as non-root `node`, an
 - `npm run setup-demo` — Create synthetic dual-version git repos under `demo-repos/`
 - `npm run serve` — Start HTTP server (`/mcp`, `/join`, `/webhooks/linear`, `/health`, `/admin/status`)
 
-## Security Guardrails
+GitHub Actions ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)) runs `typecheck`, `build`, `vitest`, `setup-demo`, and `benchmark` on Node 20 and 22 for every push and PR to `main`.
 
-- **Read-only everywhere:** SQL allows only a single `SELECT`/`WITH ... SELECT`; GraphQL blocks `mutation`/`subscription`; admin and subscriptions APIs allow only `GET`/`HEAD`; path traversal and `.env`/`.git` reads are blocked; mutating tools and chained shell commands are blocked.
-- **Deterministic RCA invariants:** unverified code locations are programmatically demoted to *suspected*; confidence is forced to `low` when status is `cannot_verify` or `needs_info`; fenced code blocks and unified diffs are stripped before posting.
-- **PII & Secret protection:** emails and phone numbers are masked; secret patterns are redacted in outputs and block nightly memory PRs if found.
-- **Least-privilege memory bot:** `IsolatedGitHubMemoryWriter` only writes under `knowledge/` on `memory/*` branches and never merges.
+## Roadmap
+
+- Live multi-env log adapters for CubeAPM & AWS CloudWatch (allowlisted env → log-group map)
+- RS256 GitHub App JWT minting for automated `latest`/`stable` repo sync and `memory/*` PR creation
+- Ticket attachment screenshot fetching (multimodal vision blocks) and polling/retry worker
+- Google OAuth SSO on `/join`
