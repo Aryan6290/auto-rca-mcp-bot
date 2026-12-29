@@ -105,6 +105,10 @@ RETURN rc, r, f
 LIMIT 100
 ```
 
+![Neo4j Bipartite Knowledge Graph](./docs/assets/neo4j-knowledge-graph.jpg)
+
+*Synced Neo4j Browser view showing `:RootCause` nodes (pink) linked via `:HAS_FACT` edges to `:Fact` nodes (teal), displayed with their node weights.*
+
 Manual resync (e.g. after merging a `memory/*` PR):
 
 ```bash
