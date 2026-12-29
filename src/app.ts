@@ -43,12 +43,13 @@ function createAdapters(config: AppConfig) {
     codeRepo: new LocalCodeRepoAdapter(config.reposDir),
     tickets:
       useLive && config.linearApiKey
-        ? new LinearTicketTracker(config.linearApiKey, config.linearTeamKey)
+        ? new LinearTicketTracker(config.linearApiKey, config.linearTeamKey, config.linearApiUrl)
         : new MockTicketTracker(),
     logs:
       useLive && config.awsLogGroupsJson
         ? new CloudWatchLogProvider({
             region: config.awsRegion,
+            endpointUrl: config.awsEndpointUrl || undefined,
             logGroups: parseCloudWatchLogGroupsJson(config.awsLogGroupsJson),
             defaultEnv: config.cloudwatchDefaultEnv,
             maxWindowMinutes: config.cloudwatchMaxWindowMinutes,
@@ -163,6 +164,7 @@ export function buildApp(configOverride?: AppConfig) {
     memory,
     neo4j: adapters.neo4j,
     codeRepo: adapters.codeRepo,
+    warehouse: adapters.warehouse,
     rcaStore,
     audit,
     authStore,

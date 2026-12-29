@@ -26,6 +26,7 @@ export interface CloudWatchClientLike {
 
 export interface CloudWatchLogProviderOptions {
   region: string;
+  endpointUrl?: string;
   logGroups: CloudWatchLogGroupMap;
   defaultEnv?: string;
   maxWindowMinutes?: number;
@@ -118,7 +119,20 @@ export class CloudWatchLogProvider implements LogProviderPort {
     this.defaultEnv = options.defaultEnv ?? 'prod';
     this.maxWindowMinutes = options.maxWindowMinutes ?? 360;
     this.defaultLookbackMinutes = options.defaultLookbackMinutes ?? 60;
-    this.client = options.client ?? new CloudWatchLogsClient({ region: options.region });
+    const hasHostCreds = Boolean(process.env.AWS_ACCESS_KEY_ID || process.env.AWS_PROFILE);
+    this.client =
+      options.client ??
+      new CloudWatchLogsClient({
+        region: options.region,
+        ...(options.endpointUrl
+          ? {
+              endpoint: options.endpointUrl,
+              ...(!hasHostCreds
+                ? { credentials: { accessKeyId: 'test', secretAccessKey: 'test' } }
+                : {}),
+            }
+          : {}),
+      });
   }
 
   private resolveTargets(envRaw?: string, service?: string, logGroup?: string): Array<{ service: string; logGroup: string }> {

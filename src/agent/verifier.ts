@@ -60,9 +60,26 @@ const checkCodeEvidence: EvidenceCheckHandler = async (item, _draft, tools) => {
 
 const checkLogEvidence: EvidenceCheckHandler = async (item, draft, tools) => {
   const token = item.excerpt.split(/\s+/)[0] ?? '';
+  const tsMatch = /@(\d{4}-\d{2}-\d{2}T[0-9:.]+Z?)/.exec(item.sourceRef);
+  let fromIso: string | undefined;
+  let toIso: string | undefined;
+  if (tsMatch) {
+    const tsMs = Date.parse(tsMatch[1]);
+    if (!Number.isNaN(tsMs)) {
+      fromIso = new Date(tsMs - 5 * 60_000).toISOString();
+      toIso = new Date(tsMs + 5 * 60_000).toISOString();
+    }
+  }
   const res = await tools.execute(
     'search_logs',
-    { query: token, service: draft.service !== 'unknown' ? draft.service : undefined, limit: 10 },
+    {
+      query: token,
+      env: 'prod',
+      service: draft.service !== 'unknown' ? draft.service : undefined,
+      fromIso,
+      toIso,
+      limit: 10,
+    },
     'verifier',
   );
   if (!res.ok) {

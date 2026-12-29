@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "benchmark": "tsx scripts/benchmark.ts",
+    "e2e:local": "tsx scripts/e2e-live-local.ts",
     "cli": "tsx src/cli.ts",
     "serve": "tsx src/cli.ts serve",
     "setup-demo": "tsx src/cli.ts setup-demo"

@@ -137,6 +137,17 @@ Set `DATABASE_READONLY_URL` (pointing to a **read replica** with a dedicated rea
 - Pool concurrency is capped via `DB_POOL_MAX` (default `4`).
 - `describe_tables` exposes columns, types, and indexed flags for allowlisted tables so the agent filters on indexed keys.
 
+## Live Local E2E Stack (Postgres + LocalStack + Neo4j)
+
+Test the full pipeline with `DEMO_MODE=false` and `MODE=live` against real **PostgreSQL 16** (read-only role `auto_rca_ro` + restricted `api_keys` table), **LocalStack CloudWatch Logs** (no AWS credentials needed), **Neo4j 5 Community**, and a local Linear GraphQL HTTP stub:
+
+```bash
+docker compose up -d --wait postgres localstack neo4j
+npm run e2e:local
+```
+
+Verified locally end-to-end: Neo4j sync (`15` causes / `114` facts / `145` edges), Postgres `describe_tables` + `api_keys` rejection, LocalStack CloudWatch `prod` log fetch + forbidden log-group block, two-pass verified `SUP-101` (4/4 `✅`, PII-masked comments, duplicate skip), `SUP-103` `Enhancement` label mutation, and `/join` + `/mcp` (15 tools) + HMAC webhook.
+
 ## Docker
 
 ```bash

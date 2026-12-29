@@ -2,11 +2,10 @@ import { Ticket } from '../types/rca.js';
 import { TicketTracker } from './types.js';
 
 export class LinearTicketTracker implements TicketTracker {
-  private readonly endpoint = 'https://api.linear.app/graphql';
-
   constructor(
     private readonly apiKey: string,
     private readonly teamKey: string,
+    private readonly endpoint: string = 'https://api.linear.app/graphql',
   ) {}
 
   private async gql<T>(query: string, variables: Record<string, unknown>): Promise<T> {

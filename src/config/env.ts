@@ -33,6 +33,7 @@ const RawEnvSchema = z.object({
   NIGHTLY_CRON: z.string().default('0 22 * * *'),
 
   LINEAR_API_KEY: z.string().optional().default(''),
+  LINEAR_API_URL: z.string().default('https://api.linear.app/graphql'),
   LINEAR_TEAM_KEY: z.string().default('SUP'),
   LINEAR_WEBHOOK_SECRET: z.string().optional().default(''),
 
@@ -40,6 +41,7 @@ const RawEnvSchema = z.object({
   LOGS_API_KEY: z.string().optional().default(''),
 
   AWS_REGION: z.string().default('ap-south-1'),
+  AWS_ENDPOINT_URL: z.string().optional().default(''),
   AWS_LOG_GROUPS_JSON: z.string().optional().default(''),
   CLOUDWATCH_DEFAULT_ENV: z.string().default('prod'),
   CLOUDWATCH_MAX_WINDOW_MINUTES: z.coerce.number().int().positive().max(1440).default(360),
@@ -96,11 +98,13 @@ export interface AppConfig {
   dailySpendCapUsd: number;
   nightlyCron: string;
   linearApiKey: string;
+  linearApiUrl: string;
   linearTeamKey: string;
   linearWebhookSecret: string;
   logsApiUrl: string;
   logsApiKey: string;
   awsRegion: string;
+  awsEndpointUrl: string;
   awsLogGroupsJson: string;
   cloudwatchDefaultEnv: string;
   cloudwatchMaxWindowMinutes: number;
@@ -162,11 +166,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd: string = p
     dailySpendCapUsd: parsed.DAILY_SPEND_CAP_USD,
     nightlyCron: parsed.NIGHTLY_CRON,
     linearApiKey: parsed.LINEAR_API_KEY,
+    linearApiUrl: parsed.LINEAR_API_URL,
     linearTeamKey: parsed.LINEAR_TEAM_KEY,
     linearWebhookSecret: parsed.LINEAR_WEBHOOK_SECRET,
     logsApiUrl: parsed.LOGS_API_URL,
     logsApiKey: parsed.LOGS_API_KEY,
     awsRegion: parsed.AWS_REGION,
+    awsEndpointUrl: parsed.AWS_ENDPOINT_URL,
     awsLogGroupsJson: parsed.AWS_LOG_GROUPS_JSON,
     cloudwatchDefaultEnv: parsed.CLOUDWATCH_DEFAULT_ENV,
     cloudwatchMaxWindowMinutes: parsed.CLOUDWATCH_MAX_WINDOW_MINUTES,
