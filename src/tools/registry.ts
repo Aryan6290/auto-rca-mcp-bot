@@ -79,7 +79,7 @@ export function createToolDefinitions(): ToolDefinition[] {
       handler: async (input, ctx) => {
         const query = String(input.query);
         const topK = (input.topK as number | undefined) ?? 3;
-        const graphResult = ctx.memory.findSimilar(query, topK, {
+        const graphResult = await ctx.memory.findSimilarAsync(query, topK, {
           isCodeStale: (loc, lastSeen) => ctx.codeRepo.hasCodeChangedSince(loc, lastSeen),
         });
         const relatedTickets = await ctx.tickets.findSimilarTickets(query, 3).catch(() => []);

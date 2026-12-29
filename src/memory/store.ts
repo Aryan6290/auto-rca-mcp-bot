@@ -3,6 +3,7 @@ import path from 'node:path';
 import { RootCauseDoc, SimilarMatch } from '../types/rca.js';
 import { Bm25Index } from './bm25.js';
 import { CodeStalenessChecker, KnowledgeGraph } from './graph.js';
+import { Neo4jGraphBackend, Neo4jSyncResult } from './neo4jGraph.js';
 import { parseRootCauseMarkdown, regenerateIndex, serializeRootCause } from './parser.js';
 
 export interface PatternEntry {
@@ -39,11 +40,15 @@ function parsePatternRouter(markdown: string): PatternEntry[] {
 export class MemoryStore {
   private docs: RootCauseDoc[] = [];
   private graph!: KnowledgeGraph;
+  private docBm25!: Bm25Index;
   private patterns: PatternEntry[] = [];
   private referenceText = '';
   private patternBm25!: Bm25Index;
 
-  constructor(private readonly knowledgeDir: string) {
+  constructor(
+    private readonly knowledgeDir: string,
+    private readonly neo4j?: Neo4jGraphBackend,
+  ) {
     this.reload();
   }
 
@@ -70,6 +75,28 @@ export class MemoryStore {
     }
 
     this.graph = new KnowledgeGraph(this.docs);
+    this.docBm25 = new Bm25Index(
+      this.docs.map((doc) => ({
+        id: doc.card.id,
+        text: [
+          doc.card.id,
+          doc.card.title,
+          doc.card.error_codes.join(' '),
+          doc.card.log_signatures.join(' '),
+          doc.card.code_locations.join(' '),
+          doc.card.services.join(' '),
+          doc.card.merchants.join(' '),
+          doc.card.tickets.join(' '),
+          doc.card.fix.join(' '),
+          doc.summary,
+          doc.symptoms.join(' '),
+          doc.mechanism,
+          doc.howToCheck.join(' '),
+          doc.workaroundOrFix,
+          doc.lessons.join(' '),
+        ].join(' '),
+      })),
+    );
 
     const refPath = path.join(this.knowledgeDir, 'reference.md');
     this.referenceText = fs.existsSync(refPath) ? fs.readFileSync(refPath, 'utf8') : '';
@@ -116,13 +143,54 @@ export class MemoryStore {
     return `RC-${String(maxNum + 1).padStart(4, '0')}`;
   }
 
+  hasNeo4j(): boolean {
+    return Boolean(this.neo4j);
+  }
+
+  async syncNeo4j(): Promise<Neo4jSyncResult | null> {
+    if (!this.neo4j) return null;
+    return this.neo4j.syncDocs(this.docs);
+  }
+
+  async findSimilarAsync(
+    query: string,
+    topK = 3,
+    options: { isCodeStale?: CodeStalenessChecker; simulateGraphFailure?: boolean } = {},
+  ): Promise<{
+    matches: SimilarMatch[];
+    matchingPatterns: PatternEntry[];
+    mode: 'graph+bm25' | 'neo4j+bm25' | 'bm25_fallback';
+  }> {
+    if (this.neo4j && !options.simulateGraphFailure) {
+      try {
+        const matches = await this.neo4j.search(
+          query,
+          this.docs,
+          this.docBm25,
+          this.graph.getFactVocabulary(),
+          { topK, isCodeStale: options.isCodeStale },
+        );
+        const patternHits = this.patternBm25
+          .search(query)
+          .slice(0, 2)
+          .map((h) => this.patterns[Number(h.id)])
+          .filter((p): p is PatternEntry => Boolean(p));
+        return { matches, matchingPatterns: patternHits, mode: 'neo4j+bm25' };
+      } catch {
+        // Gracefully fall back to in-memory PPR+BM25 when Neo4j is unreachable
+        return this.findSimilar(query, topK, options);
+      }
+    }
+    return this.findSimilar(query, topK, options);
+  }
+
   findSimilar(
     query: string,
     topK = 3,
     options: { isCodeStale?: CodeStalenessChecker; simulateGraphFailure?: boolean } = {},
-  ): { matches: SimilarMatch[]; matchingPatterns: PatternEntry[]; mode: 'graph+bm25' | 'bm25_fallback' } {
+  ): { matches: SimilarMatch[]; matchingPatterns: PatternEntry[]; mode: 'graph+bm25' | 'neo4j+bm25' | 'bm25_fallback' } {
     let matches: SimilarMatch[];
-    let mode: 'graph+bm25' | 'bm25_fallback' = 'graph+bm25';
+    let mode: 'graph+bm25' | 'neo4j+bm25' | 'bm25_fallback' = 'graph+bm25';
 
     try {
       if (options.simulateGraphFailure) {

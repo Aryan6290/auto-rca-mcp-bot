@@ -21,6 +21,7 @@ import { AnthropicLlmRunner } from './agent/llm.js';
 import { AutoRcaPipeline } from './agent/pipeline.js';
 import { IndependentVerifier } from './agent/verifier.js';
 import { AppConfig, loadConfig } from './config/env.js';
+import { Neo4jDriverRunner, Neo4jGraphBackend } from './memory/neo4jGraph.js';
 import { MemoryStore } from './memory/store.js';
 import { NightlyLearner } from './nightly/learner.js';
 import { AuditLogger, SlidingWindowRateLimiter, UserAuthStore } from './security/auth.js';
@@ -29,7 +30,17 @@ import { ToolRegistry } from './tools/registry.js';
 
 export function buildApp(configOverride?: AppConfig) {
   const config = configOverride ?? loadConfig();
-  const memory = new MemoryStore(config.knowledgeDir);
+  const neo4j = config.neo4jUri
+    ? new Neo4jGraphBackend(
+        new Neo4jDriverRunner(
+          config.neo4jUri,
+          config.neo4jUser,
+          config.neo4jPassword,
+          config.neo4jDatabase,
+        ),
+      )
+    : undefined;
+  const memory = new MemoryStore(config.knowledgeDir, neo4j);
   const codeRepo = new LocalCodeRepoAdapter(config.reposDir);
   const rcaStore = new RcaStateStore(config.dataDir);
   const audit = new AuditLogger(config.dataDir);
@@ -128,6 +139,7 @@ export function buildApp(configOverride?: AppConfig) {
   return {
     config,
     memory,
+    neo4j,
     codeRepo,
     rcaStore,
     audit,

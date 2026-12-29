@@ -16,17 +16,29 @@ async function main() {
       break;
     }
 
+    case 'sync-graph': {
+      if (!app.memory.hasNeo4j()) {
+        console.error('NEO4J_URI is not set. Set NEO4J_URI (and NEO4J_PASSWORD) to sync knowledge/ into Neo4j.');
+        process.exit(1);
+      }
+      const res = await app.memory.syncNeo4j();
+      console.log(JSON.stringify({ status: 'synced', ...res }, null, 2));
+      await app.neo4j?.close();
+      break;
+    }
+
     case 'search': {
       const query = args.join(' ').trim();
       if (!query) {
         console.error('Usage: npm run cli -- search "<query>"');
         process.exit(1);
       }
-      const res = app.memory.findSimilar(query, 3, {
+      const res = await app.memory.findSimilarAsync(query, 3, {
         isCodeStale: (loc, lastSeen) => app.codeRepo.hasCodeChangedSince(loc, lastSeen),
       });
       console.log(`Search mode: ${res.mode}`);
       console.log(JSON.stringify(res.matches, null, 2));
+      await app.neo4j?.close();
       break;
     }
 
@@ -118,6 +130,13 @@ async function main() {
     }
 
     case 'serve': {
+      if (app.memory.hasNeo4j()) {
+        void app.memory
+          .syncNeo4j()
+          .then((res) => console.log('[neo4j] startup sync complete:', JSON.stringify(res)))
+          .catch((err) => console.warn('[neo4j] startup sync skipped (using in-memory fallback):', err instanceof Error ? err.message : err));
+      }
+
       const server = createAutoRcaHttpServer({
         config: app.config,
         tools: app.tools,
@@ -148,7 +167,8 @@ async function main() {
     default: {
       console.log(`auto-rca CLI commands:
   setup-demo                    Create synthetic dual-version git repos for local testing
-  search "<query>"              Search the knowledge graph (PPR + BM25 + RRF)
+  search "<query>"              Search the knowledge graph (Neo4j or in-memory PPR + BM25 + RRF)
+  sync-graph                    Sync knowledge/root-causes/*.md into Neo4j (GitOps mirror)
   investigate <id> [--force]    Run two-pass RCA pipeline on a ticket
   nightly                       Run nightly learning loop (dry-run PR in demo mode)
   top-subscriptions [months] [--merchant <name>] [--sort revenue]

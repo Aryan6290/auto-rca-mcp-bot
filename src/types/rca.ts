@@ -112,7 +112,7 @@ export interface SimilarMatch {
   lastSeen: string;
   stale: boolean;
   staleReasons: string[];
-  mode: 'graph+bm25' | 'bm25_fallback';
+  mode: 'graph+bm25' | 'neo4j+bm25' | 'bm25_fallback';
 }
 
 export const CodeLocationRefSchema = z.object({

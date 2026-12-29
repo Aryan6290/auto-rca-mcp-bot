@@ -68,7 +68,7 @@ function docToFactKeys(doc: RootCauseDoc): Array<{ key: string; type: FactType }
   return items;
 }
 
-function extractedToSeedWeights(facts: ExtractedFacts): Map<string, number> {
+export function extractedToSeedWeights(facts: ExtractedFacts): Map<string, number> {
   const seeds = new Map<string, number>();
   const bump = (key: string, weight: number) => {
     seeds.set(key, Math.max(seeds.get(key) ?? 0, weight));
@@ -87,11 +87,82 @@ function extractedToSeedWeights(facts: ExtractedFacts): Map<string, number> {
   return seeds;
 }
 
+export interface BipartiteFactNode {
+  key: string;
+  type: FactType;
+  value: string;
+  degree: number;
+}
+
+export interface BipartiteEdge {
+  causeId: string;
+  factKey: string;
+  type: FactType;
+  weight: number;
+}
+
+export interface BipartiteGraphData {
+  causeNodes: RootCauseDoc[];
+  factNodes: BipartiteFactNode[];
+  edges: BipartiteEdge[];
+  factToCauses: Map<string, Set<string>>;
+}
+
+export function computeBipartiteGraphData(docs: RootCauseDoc[]): BipartiteGraphData {
+  const factDegrees = new Map<string, number>();
+  const factMeta = new Map<string, { type: FactType; value: string }>();
+  const factToCauses = new Map<string, Set<string>>();
+  const docFacts = new Map<string, Array<{ key: string; type: FactType }>>();
+
+  for (const doc of docs) {
+    const facts = docToFactKeys(doc);
+    docFacts.set(doc.card.id, facts);
+    for (const { key, type } of facts) {
+      factDegrees.set(key, (factDegrees.get(key) ?? 0) + 1);
+      if (!factMeta.has(key)) {
+        const value = key.includes(':') ? key.slice(key.indexOf(':') + 1) : key;
+        factMeta.set(key, { type, value });
+      }
+      const set = factToCauses.get(key) ?? new Set<string>();
+      set.add(doc.card.id);
+      factToCauses.set(key, set);
+    }
+  }
+
+  const factNodes: BipartiteFactNode[] = [];
+  for (const [key, meta] of factMeta.entries()) {
+    factNodes.push({
+      key,
+      type: meta.type,
+      value: meta.value,
+      degree: factDegrees.get(key) ?? 1,
+    });
+  }
+
+  const edges: BipartiteEdge[] = [];
+  for (const doc of docs) {
+    const facts = docFacts.get(doc.card.id) ?? [];
+    for (const { key, type } of facts) {
+      const degree = factDegrees.get(key) ?? 1;
+      // Rare facts (degree 1) keep full weight; high-degree facts (e.g. common services) decay logarithmically
+      const weight = FACT_TYPE_WEIGHTS[type] / Math.log2(1 + degree);
+      edges.push({ causeId: doc.card.id, factKey: key, type, weight });
+    }
+  }
+
+  return {
+    causeNodes: docs,
+    factNodes,
+    edges,
+    factToCauses,
+  };
+}
+
 export class KnowledgeGraph {
   private readonly docsById = new Map<string, RootCauseDoc>();
   private readonly causeNodes = new Map<string, string>(); // cause:<id> -> <id>
   private readonly adjacency = new Map<string, Edge[]>();
-  private readonly factToCauses = new Map<string, Set<string>>();
+  private readonly factToCauses: Map<string, Set<string>>;
   private readonly vocab: FactVocabulary;
   private readonly bm25: Bm25Index;
 
@@ -103,38 +174,19 @@ export class KnowledgeGraph {
 
     this.vocab = buildVocabulary(docs);
 
-    // First pass: compute fact degrees (how many causes reference each fact)
-    const factDegrees = new Map<string, number>();
-    const docFacts = new Map<string, Array<{ key: string; type: FactType }>>();
+    const bipartite = computeBipartiteGraphData(docs);
+    this.factToCauses = bipartite.factToCauses;
 
-    for (const doc of docs) {
-      const facts = docToFactKeys(doc);
-      docFacts.set(doc.card.id, facts);
-      for (const { key } of facts) {
-        factDegrees.set(key, (factDegrees.get(key) ?? 0) + 1);
-        const set = this.factToCauses.get(key) ?? new Set<string>();
-        set.add(doc.card.id);
-        this.factToCauses.set(key, set);
-      }
-    }
-
-    // Second pass: add inverse-degree weighted bidirectional edges
     const addEdge = (from: string, to: string, weight: number) => {
       const list = this.adjacency.get(from) ?? [];
       list.push({ to, weight });
       this.adjacency.set(from, list);
     };
 
-    for (const doc of docs) {
-      const causeNode = `cause:${doc.card.id}`;
-      const facts = docFacts.get(doc.card.id) ?? [];
-      for (const { key, type } of facts) {
-        const degree = factDegrees.get(key) ?? 1;
-        // Rare facts (degree 1) keep full weight; high-degree facts (e.g. common services) decay logarithmically
-        const edgeWeight = FACT_TYPE_WEIGHTS[type] / Math.log2(1 + degree);
-        addEdge(causeNode, key, edgeWeight);
-        addEdge(key, causeNode, edgeWeight);
-      }
+    for (const edge of bipartite.edges) {
+      const causeNode = `cause:${edge.causeId}`;
+      addEdge(causeNode, edge.factKey, edge.weight);
+      addEdge(edge.factKey, causeNode, edge.weight);
     }
 
     // Build parallel BM25 index

@@ -64,6 +64,28 @@ Run `npm run benchmark` to evaluate **20 synthetic queries** (exact, paraphrased
 
 *Engineering note:* Building the benchmark caught a scoring bug where `seenBoost`/`recencyBoost` exceeded the RRF rank-1 vs rank-2 gap (`1/61 − 1/62 ≈ 0.000265`), dropping hybrid Top-1 to 80%. Rescaling both boosts as gentle tie-breakers lifted Top-1 from 80% to 95% (100% Top-3). On this small 15-card synthetic corpus BM25 ties on Top-1/Top-3; the bipartite graph adds deterministic fact-link traversal and match explainability (`matchedFacts`) without embeddings or an external DB.
 
+## Optional Neo4j Backend (GitOps Sync)
+
+`knowledge/root-causes/*.md` in git remains the single source of truth. Nightly updates still flow through human-reviewed `memory/*` pull requests—the LLM never writes directly to Neo4j. When `NEO4J_URI` is configured, Neo4j is synced idempotently (`MERGE` + stale node/edge pruning) on server startup or on demand via `npm run cli -- sync-graph`. If Neo4j is unset or unreachable, retrieval falls back automatically to the in-memory PPR + BM25 engine.
+
+```bash
+docker compose up --build
+```
+
+Open Neo4j Browser at `http://localhost:7474` and visualize the synced bipartite graph:
+
+```cypher
+MATCH (rc:RootCause)-[r:HAS_FACT]->(f:Fact)
+RETURN rc, r, f
+LIMIT 100
+```
+
+Manual resync (e.g. after merging a `memory/*` PR):
+
+```bash
+NEO4J_URI=bolt://localhost:7687 NEO4J_PASSWORD=auto-rca-local-dev npm run cli -- sync-graph
+```
+
 ## Docker
 
 ```bash
@@ -81,7 +103,7 @@ The image uses a multi-stage `node:22-alpine` build, runs as non-root `node`, an
 
 - `npm run typecheck` — TypeScript type check (`tsc --noEmit`)
 - `npm run build` — Compile to `dist/`
-- `npm test` — Run Vitest test suite (7 suites, 28 tests)
+- `npm test` — Run Vitest test suite (8 suites, 31 tests)
 - `npm run benchmark` — Run 20-case retrieval benchmark (BM25 vs. Graph+BM25+RRF)
 - `npm run setup-demo` — Create synthetic dual-version git repos under `demo-repos/`
 - `npm run serve` — Start HTTP server (`/mcp`, `/join`, `/webhooks/linear`, `/health`, `/admin/status`)

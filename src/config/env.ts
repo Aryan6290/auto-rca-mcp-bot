@@ -51,6 +51,11 @@ const RawEnvSchema = z.object({
   SUBSCRIPTIONS_API_URL: z.string().optional().default(''),
   SUBSCRIPTIONS_API_TOKEN: z.string().optional().default(''),
 
+  NEO4J_URI: z.string().optional().default(''),
+  NEO4J_USER: z.string().default('neo4j'),
+  NEO4J_PASSWORD: z.string().optional().default(''),
+  NEO4J_DATABASE: z.string().default('neo4j'),
+
   GITHUB_READER_APP_ID: z.string().optional().default(''),
   GITHUB_READER_PRIVATE_KEY_PATH: z.string().optional().default(''),
   GITHUB_WRITER_APP_ID: z.string().optional().default(''),
@@ -92,6 +97,10 @@ export interface AppConfig {
   warehouseSqlToken: string;
   subscriptionsApiUrl: string;
   subscriptionsApiToken: string;
+  neo4jUri: string;
+  neo4jUser: string;
+  neo4jPassword: string;
+  neo4jDatabase: string;
   githubReaderAppId: string;
   githubReaderPrivateKeyPath: string;
   githubWriterAppId: string;
@@ -143,6 +152,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd: string = p
     warehouseSqlToken: parsed.WAREHOUSE_SQL_TOKEN,
     subscriptionsApiUrl: parsed.SUBSCRIPTIONS_API_URL,
     subscriptionsApiToken: parsed.SUBSCRIPTIONS_API_TOKEN,
+    neo4jUri: parsed.NEO4J_URI,
+    neo4jUser: parsed.NEO4J_USER,
+    neo4jPassword: parsed.NEO4J_PASSWORD,
+    neo4jDatabase: parsed.NEO4J_DATABASE,
     githubReaderAppId: parsed.GITHUB_READER_APP_ID,
     githubReaderPrivateKeyPath: parsed.GITHUB_READER_PRIVATE_KEY_PATH,
     githubWriterAppId: parsed.GITHUB_WRITER_APP_ID,
