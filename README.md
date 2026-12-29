@@ -110,6 +110,23 @@ Manual resync (e.g. after merging a `memory/*` PR):
 NEO4J_URI=bolt://localhost:7687 NEO4J_PASSWORD=auto-rca-local-dev npm run cli -- sync-graph
 ```
 
+## AWS CloudWatch Logs (Multi-Env)
+
+Configure `AWS_REGION` and `AWS_LOG_GROUPS_JSON` (with IAM role or standard AWS SDK v3 credentials) to enable read-only CloudWatch log queries across environments:
+
+```json
+{"prod":{"checkout-api":"/ecs/prod/checkout-api","order-worker":"/ecs/prod/order-worker"},"staging":{"checkout-api":"/ecs/staging/checkout-api"}}
+```
+
+- **Least-privilege IAM:** grant only `logs:FilterLogEvents` (read-only) scoped to the allowlisted log-group ARNs.
+- **Allowlist enforcement:** `search_logs` defaults `env` to `prod` and rejects any unconfigured `env`, `service`, or `logGroup`.
+- **4-tier incident time window (`src/domain/logWindow.ts`):** anchors log searches to when the incident *actually* happened (never blindly `Date.now()`):
+  1. Exact `created_at` from `warehouse_sql` (`±15 min`)
+  2. Explicit/relative timestamps parsed from ticket text & comments (`IST → UTC`, `±30 min`)
+  3. `ticket.createdAt` (`-2h .. +15m`)
+  4. `now - 60m` only for ad-hoc live MCP queries with no ticket
+- Single-query window *width* is clamped to `CLOUDWATCH_MAX_WINDOW_MINUTES` (default `360`) to cap scan cost without blocking historical dates.
+
 ## Docker
 
 ```bash
@@ -140,7 +157,7 @@ Multi-stage `node:22-alpine` build, non-root `node` user, built-in `/health` che
 
 - `npm run typecheck` — TypeScript type check (`tsc --noEmit`)
 - `npm run build` — Compile to `dist/`
-- `npm test` — Run Vitest test suite (9 suites, 36 tests)
+- `npm test` — Run Vitest test suite (10 suites, 42 tests)
 - `npm run benchmark` — Run 20-case retrieval benchmark (BM25 vs. Graph+BM25+RRF)
 - `npm run setup-demo` — Create synthetic dual-version git repos under `demo-repos/`
 - `npm run serve` — Start HTTP server (`/mcp`, `/join`, `/webhooks/linear`, `/health`, `/admin/status`)
@@ -149,7 +166,7 @@ GitHub Actions ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)) runs `
 
 ## Roadmap
 
-- Live multi-env log adapters for CubeAPM & AWS CloudWatch (allowlisted env → log-group map)
+- Live adapter for CubeAPM (AWS CloudWatch multi-env Logs adapter is implemented)
 - RS256 GitHub App JWT minting for automated `latest`/`stable` repo sync and `memory/*` PR creation
 - Ticket attachment screenshot fetching (multimodal vision blocks) and polling/retry worker
 - Google OAuth SSO on `/join`

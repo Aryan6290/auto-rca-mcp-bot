@@ -64,7 +64,9 @@ export interface LogEntry {
 
 export interface LogSearchParams {
   query: string;
+  env?: string;
   service?: string;
+  logGroup?: string;
   version?: CodeVersion;
   merchant?: string;
   fromIso?: string;

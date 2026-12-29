@@ -1,4 +1,5 @@
 import { CodeSearchHit, LogEntry } from '../adapters/types.js';
+import { resolveIncidentLogWindow } from '../domain/logWindow.js';
 import { LlmToolLoopPort, ToolExecutorPort } from '../domain/ports.js';
 import { classifyTicketType, hasSufficientIdentifiers } from '../domain/rcaPolicy.js';
 import {
@@ -174,8 +175,38 @@ export class TicketInvestigator {
       }
     }
 
+    let warehouseTimestampIso: string | undefined;
+    const idMatch = /\b(ORD-\d+|chk_[a-zA-Z0-9]+)\b/i.exec(`${ticket.title} ${ticket.description}`);
+    if (idMatch) {
+      const lookupId = idMatch[1];
+      const column = lookupId.toUpperCase().startsWith('ORD-') ? 'order_id' : 'checkout_id';
+      const whRes = await this.tools.execute(
+        'warehouse_sql',
+        { sql: `SELECT order_id, checkout_id, created_at FROM orders WHERE ${column} = '${lookupId}' LIMIT 1` },
+        'investigator',
+      );
+      if (whRes.ok) {
+        const firstRow = (whRes.data as { rows?: Array<Record<string, unknown>> }).rows?.[0];
+        if (typeof firstRow?.created_at === 'string') {
+          warehouseTimestampIso = firstRow.created_at;
+        }
+      }
+    }
+
+    const logWindow = resolveIncidentLogWindow({ ticket, warehouseTimestampIso });
     const searchQuery = merchant ?? topMatch?.id ?? ticket.title.split(' ').slice(0, 3).join(' ');
-    const logRes = await this.tools.execute('search_logs', { query: searchQuery, merchant, limit: 10 }, 'investigator');
+    const logRes = await this.tools.execute(
+      'search_logs',
+      {
+        query: searchQuery,
+        merchant,
+        env: 'prod',
+        fromIso: logWindow.fromIso,
+        toIso: logWindow.toIso,
+        limit: 10,
+      },
+      'investigator',
+    );
     let matchedLogs: LogEntry[] = [];
     if (logRes.ok) {
       matchedLogs = (logRes.data as { entries: LogEntry[] }).entries;

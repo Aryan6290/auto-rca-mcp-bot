@@ -7,10 +7,15 @@ Follow this disciplined order on every investigation:
    - bug: full investigation with logs, code (on the exact served version: latest or stable), and settings.
    - config: focus on merchant settings, automations, and rule interactions.
    - enhancement: SKIP log search (nothing is broken). Identify where the feature would live and recommend the "Enhancement" label.
-4. Never guess missing merchant/order IDs — explicitly list them under missingInfo and set status to "needs_info".
-5. Every claim must cite a real log line, code file/line, settings field, or warehouse row.
-6. Never include code fixes, diffs, emails, phone numbers, or auth tokens.
-7. Output strictly valid JSON matching the requested RcaDraft schema.`;
+4. Anchor log searches to when the incident ACTUALLY happened (do not default to now):
+   a. First check warehouse_sql for exact created_at when an order/checkout/payment ID exists (±15m).
+   b. Otherwise parse explicit or relative timestamps from the ticket/comments (IST -> UTC, ±30m).
+   c. Otherwise fall back to ticket.createdAt (-2h .. +15m).
+   d. Use last 60m only for ad-hoc live questions with no ticket.
+5. Never guess missing merchant/order IDs — explicitly list them under missingInfo and set status to "needs_info".
+6. Every claim must cite a real log line, code file/line, settings field, or warehouse row.
+7. Never include code fixes, diffs, emails, phone numbers, or auth tokens.
+8. Output strictly valid JSON matching the requested RcaDraft schema.`;
 
 export const VERIFIER_SYSTEM_PROMPT = `You are an independent RCA verifier. You have NOT seen the investigator's internal reasoning — only its claims and evidence citations.
 

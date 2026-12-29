@@ -365,7 +365,7 @@ export class MockWarehouseClient implements WarehouseClient {
       };
     }
     return {
-      columns: ['order_id', 'checkout_id', 'merchant', 'payment_status', 'paid_amount', 'expected_amount', 'served_version'],
+      columns: ['order_id', 'checkout_id', 'merchant', 'payment_status', 'paid_amount', 'expected_amount', 'served_version', 'created_at'],
       rows: [
         {
           order_id: 'ORD-9001',
@@ -375,6 +375,7 @@ export class MockWarehouseClient implements WarehouseClient {
           paid_amount: 1900,
           expected_amount: 2000,
           served_version: 'stable',
+          created_at: '2026-12-22T10:15:00Z',
         },
       ],
     };

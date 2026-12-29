@@ -5,10 +5,12 @@ export function createObservabilityTools(): ToolDefinition[] {
   return [
     {
       name: 'search_logs',
-      description: 'Search production logs for a query string, service, version, merchant, or time window.',
+      description: 'Search production logs by query string, env (default prod), allowlisted logGroup, service, version, merchant, or incident time window (fromIso/toIso).',
       schema: z.object({
         query: z.string(),
+        env: z.string().optional(),
         service: z.string().optional(),
+        logGroup: z.string().optional(),
         version: z.enum(['latest', 'stable']).optional(),
         merchant: z.string().optional(),
         fromIso: z.string().optional(),
@@ -18,7 +20,9 @@ export function createObservabilityTools(): ToolDefinition[] {
       handler: async (input, ctx) => {
         const entries = await ctx.logs.searchLogs({
           query: String(input.query),
+          env: input.env as string | undefined,
           service: input.service as string | undefined,
+          logGroup: input.logGroup as string | undefined,
           version: input.version as 'latest' | 'stable' | undefined,
           merchant: input.merchant as string | undefined,
           fromIso: input.fromIso as string | undefined,

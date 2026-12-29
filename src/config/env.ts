@@ -39,6 +39,11 @@ const RawEnvSchema = z.object({
   LOGS_API_URL: z.string().optional().default(''),
   LOGS_API_KEY: z.string().optional().default(''),
 
+  AWS_REGION: z.string().default('ap-south-1'),
+  AWS_LOG_GROUPS_JSON: z.string().optional().default(''),
+  CLOUDWATCH_DEFAULT_ENV: z.string().default('prod'),
+  CLOUDWATCH_MAX_WINDOW_MINUTES: z.coerce.number().int().positive().max(1440).default(360),
+
   ADMIN_API_URL: z.string().optional().default(''),
   ADMIN_API_TOKEN: z.string().optional().default(''),
 
@@ -89,6 +94,10 @@ export interface AppConfig {
   linearWebhookSecret: string;
   logsApiUrl: string;
   logsApiKey: string;
+  awsRegion: string;
+  awsLogGroupsJson: string;
+  cloudwatchDefaultEnv: string;
+  cloudwatchMaxWindowMinutes: number;
   adminApiUrl: string;
   adminApiToken: string;
   storefrontGraphqlUrl: string;
@@ -115,6 +124,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd: string = p
   const hasAnyLiveCred = Boolean(
     parsed.LINEAR_API_KEY ||
     parsed.LOGS_API_URL ||
+    parsed.AWS_LOG_GROUPS_JSON ||
     parsed.ADMIN_API_URL ||
     parsed.STOREFRONT_GRAPHQL_URL ||
     parsed.WAREHOUSE_SQL_URL ||
@@ -144,6 +154,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd: string = p
     linearWebhookSecret: parsed.LINEAR_WEBHOOK_SECRET,
     logsApiUrl: parsed.LOGS_API_URL,
     logsApiKey: parsed.LOGS_API_KEY,
+    awsRegion: parsed.AWS_REGION,
+    awsLogGroupsJson: parsed.AWS_LOG_GROUPS_JSON,
+    cloudwatchDefaultEnv: parsed.CLOUDWATCH_DEFAULT_ENV,
+    cloudwatchMaxWindowMinutes: parsed.CLOUDWATCH_MAX_WINDOW_MINUTES,
     adminApiUrl: parsed.ADMIN_API_URL,
     adminApiToken: parsed.ADMIN_API_TOKEN,
     storefrontGraphqlUrl: parsed.STOREFRONT_GRAPHQL_URL,

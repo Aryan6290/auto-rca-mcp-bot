@@ -1,3 +1,7 @@
+import {
+  CloudWatchLogProvider,
+  parseCloudWatchLogGroupsJson,
+} from './adapters/cloudwatchLogs.js';
 import { LocalCodeRepoAdapter } from './adapters/codeRepo.js';
 import {
   HttpAdminApiClient,
@@ -41,9 +45,16 @@ function createAdapters(config: AppConfig) {
         ? new LinearTicketTracker(config.linearApiKey, config.linearTeamKey)
         : new MockTicketTracker(),
     logs:
-      useLive && config.logsApiUrl
-        ? new HttpLogProvider(config.logsApiUrl, config.logsApiKey)
-        : new MockLogProvider(),
+      useLive && config.awsLogGroupsJson
+        ? new CloudWatchLogProvider({
+            region: config.awsRegion,
+            logGroups: parseCloudWatchLogGroupsJson(config.awsLogGroupsJson),
+            defaultEnv: config.cloudwatchDefaultEnv,
+            maxWindowMinutes: config.cloudwatchMaxWindowMinutes,
+          })
+        : useLive && config.logsApiUrl
+          ? new HttpLogProvider(config.logsApiUrl, config.logsApiKey)
+          : new MockLogProvider(),
     adminApi:
       useLive && config.adminApiUrl
         ? new HttpAdminApiClient(config.adminApiUrl, config.adminApiToken)
